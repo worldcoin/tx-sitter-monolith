@@ -1,0 +1,594 @@
+openapi: 3.0.3
+info:
+  title: Tx Sitter v2 migration API
+  version: 2.0.0-draft
+  description: >-
+    Proposed private interface for migrating tx-sitter-aws callers.
+    The existing v1 interface remains separately documented by the running service.
+security:
+  - callerBearer: []
+paths:
+  /2/tx:
+    post:
+      operationId: submitTransactionV2
+      summary: Accept a transaction for a relayer or group
+      description: >-
+        Requires submit access for the transaction type on the selected relayer or group.
+        Check for an accepted replay before relayer selection, admission, or nonce allocation.
+        The request body limit is 512 KiB. Acceptance does not imply broadcast
+        or inclusion. See v2-interface.md for canonical request comparison.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitTransaction'
+            examples:
+              walletVerification:
+                summary: Illustrative World Chain wallet verification batch
+                value:
+                  relayerGroupId: wc:wallet_address_verification
+                  txId: verification-batch-123
+                  to: '0x1111111111111111111111111111111111111111'
+                  value: '0'
+                  gasLimit: '550000'
+                  data: '0x1234'
+                  transactionType: walletAddressVerification
+                  metadata: '{"version":1,"data":[{"transactionId":"verification-123","userWalletAddress":"0x2222222222222222222222222222222222222222","transactionType":"walletAddressVerification"}]}'
+              safeRepair:
+                summary: Illustrative Safe repair sent to a dedicated relayer
+                value:
+                  relayerId: 33333333-3333-4333-8333-333333333333
+                  txId: safe-repair-123
+                  to: '0x2222222222222222222222222222222222222222'
+                  value: '0'
+                  gasLimit: '350000'
+                  data: '0x1234'
+                  transactionType: enableSafe4337Module
+      responses:
+        '202':
+          description: The transaction and its nonce have been durably recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptedTransaction'
+              example:
+                txId: verification-batch-123
+        '200':
+          description: An identical request was already accepted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptedTransaction'
+              examples:
+                retryAfterTimeout:
+                  summary: Replay of the original request after its response timed out
+                  value:
+                    txId: verification-batch-123
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ScopeDenied'
+        '409':
+          description: Transaction ID is already in use for another submission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+              example:
+                errorId: tx_id_conflict
+                errorMessage: Transaction ID is already in use.
+        '413':
+          description: The request, decoded metadata, or resulting callback exceeds its size limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          description: An eligible relayer has insufficient funds for the requested work.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '429':
+          description: Eligible relayer capacity is exhausted.
+          headers:
+            Retry-After:
+              description: Seconds to wait when a retry delay is available.
+              schema:
+                type: integer
+                minimum: 0
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: A dependency is unavailable or the target has no eligible relayer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /2/tx/{txId}:
+    get:
+      operationId: getTransactionV2
+      summary: Get transaction status and details
+      parameters:
+        - name: txId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/TransactionId'
+      responses:
+        '200':
+          description: Transaction visible to this caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+              example:
+                txId: verification-batch-123
+                chainId: 480
+                network: worldchain
+                relayerId: 11111111-1111-4111-8111-111111111111
+                relayerGroupId: wc:wallet_address_verification
+                status: mined
+                txHash: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+                nonce: '123'
+                to: '0x1111111111111111111111111111111111111111'
+                value: '0'
+                gasLimit: '550000'
+                data: '0x1234'
+                priority: regular
+                transactionType: walletAddressVerification
+                metadata: '{"version":1,"data":[{"transactionId":"verification-123","userWalletAddress":"0x2222222222222222222222222222222222222222","transactionType":"walletAddressVerification"}]}'
+                createdAt: '2026-12-08T10:00:00Z'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Transaction is unknown or outside this caller's read access.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /2/txs:
+    get:
+      operationId: listRelayerTransactionsV2
+      summary: List transactions for one relayer
+      description: >-
+        Requires explicit read access to the relayer. Most recent transactions
+        appear first, with txId as a tie-breaker. Follow nextCursor with the same
+        relayer and status filter. The cursor is opaque and bound to the caller.
+      parameters:
+        - name: relayerId
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/RelayerId'
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/TransactionStatus'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 100
+        - name: cursor
+          in: query
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: One page of matching transactions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionPage'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ScopeDenied'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /2/rpc:
+    post:
+      operationId: callRelayerRpcV2
+      summary: Forward a JSON-RPC request on a relayer's chain
+      description: >-
+        Requires access to the relayer and requested method. The service selects
+        the upstream from trusted chain configuration. A valid JSON-RPC error
+        is returned as HTTP 200. Preserve the request ID and upstream error code
+        and remove sensitive provider details from errors.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RelayerRpcRequest'
+            example:
+              relayerId: 22222222-2222-4222-8222-222222222222
+              payload:
+                jsonrpc: '2.0'
+                id: 1
+                method: eth_getTransactionReceipt
+                params:
+                  - '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+      responses:
+        '200':
+          description: Upstream JSON-RPC result or JSON-RPC error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RpcResponse'
+              example:
+                jsonrpc: '2.0'
+                id: 1
+                result: null
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ScopeDenied'
+        '502':
+          description: Upstream transport or protocol failure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '504':
+          description: The upstream deadline expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+components:
+  securitySchemes:
+    callerBearer:
+      type: http
+      scheme: bearer
+      description: Credential for a stable service identity with explicit target and action grants.
+  responses:
+    InvalidRequest:
+      description: The request fails syntax, schema, or cursor validation.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Unauthorized:
+      description: Missing or invalid bearer credential.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+            example: Bearer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    ScopeDenied:
+      description: The caller is outside the authorized action or target scope.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example:
+            errorId: scope_denied
+            errorMessage: The caller cannot perform this action on the requested target.
+    Unavailable:
+      description: A dependency required for this request is temporarily unavailable.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    InternalError:
+      description: Unexpected server failure. Error details exclude credentials and payloads.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+  schemas:
+    TransactionId:
+      type: string
+      minLength: 1
+      maxLength: 255
+      pattern: '^[A-Za-z0-9][A-Za-z0-9._~:-]*$'
+      description: URL-safe stable ID preserved in responses and legacy callbacks.
+    RelayerId:
+      type: string
+      format: uuid
+    RelayerGroupId:
+      type: string
+      pattern: '^(wc|op|eth):\S+$'
+      description: Chain-prefixed group ID from the legacy relayer configuration.
+    Address:
+      type: string
+      pattern: '^0x[0-9a-fA-F]{40}$'
+    TransactionHash:
+      type: string
+      pattern: '^0x[0-9a-fA-F]{64}$'
+    HexData:
+      type: string
+      pattern: '^0x([0-9a-fA-F]{2})*$'
+    DecimalQuantity:
+      type: string
+      pattern: '^[0-9]+$'
+      maxLength: 78
+      description: Unsigned decimal integer. The service also validates the uint256 range.
+    Priority:
+      type: string
+      enum: [slowest, slow, regular, fast, fastest]
+    TransactionType:
+      type: string
+      default: all
+      enum:
+        - all
+        - swap
+        - transfer
+        - drop
+        - grant
+        - funding
+        - walletDeployment
+        - rootPropagation
+        - noop
+        - bundle
+        - invitePayout
+        - welcomeGrantTopOff
+        - welcomeGrant
+        - operatorPayout
+        - merchantPayout
+        - USDCE_USDC
+        - USDCE_SDAI
+        - USDC_SDAI
+        - SDAI_USDC
+        - SDAI_USDCE
+        - miniappPayment
+        - miniappAction
+        - automaticRelayerFunding
+        - refund
+        - WLD_SWLD
+        - SWLD_WLD
+        - walletAddressVerification
+        - grants4First
+        - vestingV2
+        - claimToVault
+        - walletUpgrade
+        - migrationSource
+        - migrationTarget
+        - withdrawFromBridge
+        - bankAccountOfframp
+        - crossChainTransfer
+        - changeWalletOwner
+        - enableSafe4337Module
+    Metadata:
+      type: string
+      maxLength: 65536
+      default: ''
+      description: Opaque UTF-8 string limited to 64 KiB after decoding the outer JSON.
+    SubmitTransaction:
+      type: object
+      additionalProperties: false
+      required: [to, value, gasLimit]
+      oneOf:
+        - required: [relayerId]
+        - required: [relayerGroupId]
+      properties:
+        relayerId:
+          $ref: '#/components/schemas/RelayerId'
+        relayerGroupId:
+          $ref: '#/components/schemas/RelayerGroupId'
+        txId:
+          $ref: '#/components/schemas/TransactionId'
+        to:
+          $ref: '#/components/schemas/Address'
+        value:
+          $ref: '#/components/schemas/DecimalQuantity'
+        gasLimit:
+          $ref: '#/components/schemas/DecimalQuantity'
+        data:
+          $ref: '#/components/schemas/HexData'
+        priority:
+          $ref: '#/components/schemas/Priority'
+        transactionType:
+          $ref: '#/components/schemas/TransactionType'
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+    AcceptedTransaction:
+      type: object
+      required: [txId]
+      properties:
+        txId:
+          $ref: '#/components/schemas/TransactionId'
+    TransactionStatus:
+      type: string
+      enum: [queued, pending, mined, finalized, dropped]
+    Transaction:
+      type: object
+      required: [txId, chainId, network, relayerId, status, nonce, to, value, gasLimit, data, priority, transactionType, metadata, createdAt]
+      oneOf:
+        - required: [txHash]
+          properties:
+            status:
+              enum: [mined, finalized]
+        - properties:
+            status:
+              enum: [queued, pending, dropped]
+      properties:
+        txId:
+          $ref: '#/components/schemas/TransactionId'
+        chainId:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+        network:
+          type: string
+          description: Configured network label used by the legacy callback bridge.
+        relayerId:
+          $ref: '#/components/schemas/RelayerId'
+        relayerGroupId:
+          $ref: '#/components/schemas/RelayerGroupId'
+        status:
+          $ref: '#/components/schemas/TransactionStatus'
+        txHash:
+          $ref: '#/components/schemas/TransactionHash'
+        nonce:
+          type: string
+          pattern: '^[0-9]+$'
+          maxLength: 20
+          description: Allocated nonce as an unsigned 64-bit decimal string.
+        to:
+          $ref: '#/components/schemas/Address'
+        value:
+          $ref: '#/components/schemas/DecimalQuantity'
+        gasLimit:
+          $ref: '#/components/schemas/DecimalQuantity'
+        data:
+          $ref: '#/components/schemas/HexData'
+        priority:
+          $ref: '#/components/schemas/Priority'
+        transactionType:
+          $ref: '#/components/schemas/TransactionType'
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+        createdAt:
+          type: string
+          format: date-time
+    TransactionPage:
+      type: object
+      required: [transactions]
+      properties:
+        transactions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Transaction'
+        nextCursor:
+          type: string
+          minLength: 1
+          description: Omitted when there is no next page.
+    RelayerRpcRequest:
+      type: object
+      additionalProperties: false
+      required: [relayerId, payload]
+      properties:
+        relayerId:
+          $ref: '#/components/schemas/RelayerId'
+        payload:
+          type: object
+          additionalProperties: false
+          required: [jsonrpc, id, method]
+          properties:
+            jsonrpc:
+              type: string
+              enum: ['2.0']
+            id:
+              type: integer
+              format: int32
+            method:
+              type: string
+              minLength: 1
+            params:
+              oneOf:
+                - type: array
+                  items: {}
+                - type: object
+    RpcResponse:
+      type: object
+      required: [jsonrpc, id]
+      oneOf:
+        - required: [result]
+        - required: [error]
+      properties:
+        jsonrpc:
+          type: string
+          enum: ['2.0']
+        id:
+          type: integer
+          format: int32
+        result:
+          description: JSON result from the upstream. A null result is valid.
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: integer
+            message:
+              type: string
+            data:
+              description: Optional upstream error data with sensitive details removed.
+    ApiError:
+      type: object
+      required: [errorId, errorMessage]
+      properties:
+        errorId:
+          type: string
+          enum:
+            - invalid_request
+            - unauthorized
+            - scope_denied
+            - not_found
+            - tx_id_conflict
+            - payload_too_large
+            - insufficient_funds
+            - queue_full
+            - relayer_unavailable
+            - temporarily_unavailable
+            - upstream_failure
+            - upstream_timeout
+            - internal_error
+        errorMessage:
+          type: string
+    LegacyTransactionUpdate:
+      description: EventBridge payload published for migrated transactions. This is not an HTTP operation.
+      type: object
+      required: [source, detail]
+      properties:
+        source:
+          type: string
+          enum: [transaction.updates]
+        detail:
+          type: object
+          required: [txId, txHash, status, transactionType, metadata]
+          properties:
+            txId:
+              $ref: '#/components/schemas/TransactionId'
+            txHash:
+              $ref: '#/components/schemas/TransactionHash'
+            status:
+              type: string
+              pattern: '^(queued|pending|mined|finalized|dropped):[A-Za-z][A-Za-z0-9]*$'
+            transactionType:
+              type: string
+              description: Legacy event label with exact casing, such as WalletAddressVerification.
+            metadata:
+              $ref: '#/components/schemas/Metadata'
+      example:
+        source: transaction.updates
+        detail:
+          txId: verification-batch-123
+          txHash: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+          status: mined:worldchain
+          transactionType: WalletAddressVerification
+          metadata: '{"version":1,"data":[{"transactionId":"verification-123","userWalletAddress":"0x2222222222222222222222222222222222222222","transactionType":"walletAddressVerification"}]}'

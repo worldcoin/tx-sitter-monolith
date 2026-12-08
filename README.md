@@ -17,6 +17,8 @@ Copy `.env.example` to `.env` or set `RUST_LOG=info,service=debug` to enable log
 
 API schema can be downloaded from <http://localhost:3000/schema.json> or <http://localhost:3000/schema.yml>
 
+The [v2 interface proposal](docs/v2-interface.md) and its [OpenAPI draft](docs/v2-openapi.yaml) describe the planned migration from `tx-sitter-aws`.
+
 This will use the `config.toml` configuration.
 
 ### Error reporting & debugging
