@@ -21,8 +21,7 @@ impl DockerContainerGuard {
 
 impl Drop for DockerContainerGuard {
     fn drop(&mut self) {
-        if let Err(err) =
-            run_cmd(&format!("docker stop {}", &self.container_id))
+        if let Err(err) = run_cmd(&format!("docker stop {}", self.container_id))
         {
             eprintln!("Failed to stop docker container: {err}");
         }

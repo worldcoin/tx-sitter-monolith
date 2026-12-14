@@ -31,6 +31,10 @@ documentation = "{{.}}"
 homepage = "{{.}}
 {{/homePageUrl}}
 
+# OpenAPI Generator emits explicit Default implementations for enums.
+[lints.clippy]
+derivable_impls = "allow"
+
 [dependencies]
 serde = { version = "^1.0", features = ["derive"] }
 base-api-types = { path = "../base-api-types" }

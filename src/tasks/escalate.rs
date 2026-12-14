@@ -222,7 +222,7 @@ fn split_txs_per_relayer(
         txs_for_relayer.push(tx);
     }
 
-    for (_, txs) in txs_per_relayer.iter_mut() {
+    for txs in txs_per_relayer.values_mut() {
         txs.sort_by_key(|tx| tx.escalation_count);
     }
 

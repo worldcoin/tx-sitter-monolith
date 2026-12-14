@@ -37,8 +37,8 @@ pub(super) fn sig_from_digest_bytes_trial_recovery(
 ) -> EthSig {
     let r_bytes: FieldBytes = sig.r().into();
     let s_bytes: FieldBytes = sig.s().into();
-    let r = U256::from_big_endian(r_bytes.as_slice());
-    let s = U256::from_big_endian(s_bytes.as_slice());
+    let r = U256::from_big_endian(r_bytes.as_ref());
+    let s = U256::from_big_endian(s_bytes.as_ref());
 
     if check_candidate(sig, RecoveryId::from_byte(0).unwrap(), digest, vk) {
         EthSig { r, s, v: 0 }
