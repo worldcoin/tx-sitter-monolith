@@ -6,12 +6,12 @@ use std::convert::TryFrom;
 
 use aws_sdk_kms::operation::get_public_key::GetPublicKeyOutput;
 use aws_sdk_kms::operation::sign::SignOutput;
-use ethers::core::k256::ecdsa::{
+use ethers_core::k256::ecdsa::{
     RecoveryId, Signature as RSig, Signature as KSig, VerifyingKey,
 };
-use ethers::core::k256::FieldBytes;
-use ethers::types::{Address, Signature as EthSig, U256};
-use ethers::utils::keccak256;
+use ethers_core::k256::FieldBytes;
+use ethers_core::types::{Address, Signature as EthSig, U256};
+use ethers_core::utils::keccak256;
 
 // use rusoto_kms::{GetPublicKeyResponse, SignResponse};
 use super::AwsSignerError;

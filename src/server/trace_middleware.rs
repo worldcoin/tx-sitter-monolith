@@ -1,6 +1,9 @@
+use opentelemetry_http::HeaderExtractor;
 use poem::http::uri::Builder;
 use poem::{Endpoint, IntoResponse, Middleware, Request, Response, Result};
-use telemetry_batteries::tracing::{trace_from_headers, trace_to_headers};
+use telemetry_batteries::opentelemetry::global;
+use telemetry_batteries::tracing::trace_to_headers;
+use telemetry_batteries::tracing_opentelemetry::OpenTelemetrySpanExt;
 use tracing::{Instrument, Level};
 
 pub struct TraceMiddleware;
@@ -44,9 +47,13 @@ impl<E: Endpoint> Endpoint for TraceMiddlwareImpl<E> {
 
         let span = tracing::span!(Level::INFO, "request", method = %req.method(), uri = %req_uri);
 
-        let res = async move {
-            trace_from_headers(req.headers());
+        let parent = global::get_text_map_propagator(|propagator| {
+            propagator.extract(&HeaderExtractor(req.headers()))
+        });
+        // Local tracing can run without an OpenTelemetry layer.
+        let _ = span.set_parent(parent);
 
+        let res = async move {
             tracing::debug!("started processing request");
 
             let res = self.0.call(req).await;

@@ -334,8 +334,8 @@ impl IntoResponse for ErrorResponse {
 
 #[cfg(test)]
 mod tests {
-    use ethers::types::{Address, U256};
-    use ethers::utils::parse_units;
+    use ethers_core::types::{Address, U256};
+    use ethers_core::utils::parse_units;
 
     use super::*;
 

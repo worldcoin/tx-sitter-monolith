@@ -1,4 +1,4 @@
-use ethers::types::Bytes;
+use ethers_core::types::Bytes;
 use poem_openapi::registry::{MetaSchema, MetaSchemaRef};
 use poem_openapi::types::{ParseError, ParseFromJSON, ToJSON};
 use serde::{Deserialize, Serialize};

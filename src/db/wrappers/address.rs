@@ -1,8 +1,7 @@
 use std::fmt;
 
-use ethers::types::Address;
+use ethers_core::types::Address;
 use serde::{Deserialize, Serialize};
-use sqlx::database::HasValueRef;
 use sqlx::Database;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,7 +20,7 @@ where
     Vec<u8>: sqlx::Decode<'r, DB>,
 {
     fn decode(
-        value: <DB as HasValueRef<'r>>::ValueRef,
+        value: DB::ValueRef<'r>,
     ) -> Result<Self, sqlx::error::BoxDynError> {
         let bytes = <Vec<u8> as sqlx::Decode<DB>>::decode(value)?;
 

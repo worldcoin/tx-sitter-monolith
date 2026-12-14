@@ -1,5 +1,5 @@
 use base_api_types::HexBytes;
-use ethers::types::Bytes;
+use ethers_core::types::Bytes;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

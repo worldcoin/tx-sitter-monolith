@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use ethers::types::U256;
+use ethers_core::types::U256;
 use poem_openapi::registry::{MetaSchema, MetaSchemaRef};
 use poem_openapi::types::{ParseError, ParseFromJSON, ToJSON};
 use serde::{Deserialize, Serialize};

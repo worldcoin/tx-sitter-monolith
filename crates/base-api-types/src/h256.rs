@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct H256(pub ethers::types::H256);
+pub struct H256(pub ethers_core::types::H256);
 
 impl poem_openapi::types::Type for H256 {
     const IS_REQUIRED: bool = true;

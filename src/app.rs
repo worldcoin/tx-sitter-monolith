@@ -1,6 +1,6 @@
-use ethers::middleware::SignerMiddleware;
-use ethers::providers::{Http, Provider, Ws};
-use ethers::signers::Signer;
+use ethers_middleware::SignerMiddleware;
+use ethers_providers::{Http, Provider, Ws};
+use ethers_signers::Signer;
 use eyre::Context;
 
 use crate::api_key::ApiKey;

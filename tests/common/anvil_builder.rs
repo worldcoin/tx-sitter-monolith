@@ -1,8 +1,8 @@
 use std::time::Duration;
 
-use ethers::providers::Middleware;
-use ethers::types::{Eip1559TransactionRequest, U256};
-use ethers::utils::{Anvil, AnvilInstance};
+use ethers_core::types::{Eip1559TransactionRequest, U256};
+use ethers_core::utils::{Anvil, AnvilInstance};
+use ethers_providers::Middleware;
 
 use super::prelude::{
     setup_middleware, DEFAULT_ANVIL_ACCOUNT, DEFAULT_ANVIL_BLOCK_TIME,
@@ -49,12 +49,16 @@ impl AnvilBuilder {
         // Wait for the chain to start and produce at least one block
         tokio::time::sleep(Duration::from_secs(block_time)).await;
 
-        // We need to seed some transactions so we can get fee estimates on the first block
+        // Seed a nonzero priority fee so the escalation test can replace its transaction.
         middleware
             .send_transaction(
                 Eip1559TransactionRequest {
                     to: Some(DEFAULT_ANVIL_ACCOUNT.into()),
                     value: Some(U256::from(100u64)),
+                    max_fee_per_gas: Some(U256::from(2_000_000_000u64)),
+                    max_priority_fee_per_gas: Some(U256::from(
+                        1_000_000_000u64,
+                    )),
                     ..Default::default()
                 },
                 None,

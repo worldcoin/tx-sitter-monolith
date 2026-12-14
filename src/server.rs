@@ -1,9 +1,9 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use ethers::middleware::Middleware;
-use ethers::providers::{Http, Provider};
-use ethers::signers::Signer;
+use ethers_middleware::Middleware;
+use ethers_providers::{Http, Provider};
+use ethers_signers::Signer;
 use eyre::ContextCompat;
 use poem::http::StatusCode;
 use poem::listener::{Acceptor, Listener, TcpListener};

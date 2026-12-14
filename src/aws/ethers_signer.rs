@@ -7,13 +7,13 @@ use aws_sdk_kms::operation::get_public_key::{
 use aws_sdk_kms::operation::sign::{SignError, SignOutput};
 use aws_sdk_kms::types::{MessageType, SigningAlgorithmSpec};
 use aws_smithy_types::Blob;
-use ethers::core::k256::ecdsa::{
+use ethers_core::k256::ecdsa::{
     Error as K256Error, Signature as KSig, VerifyingKey,
 };
-use ethers::core::types::transaction::eip2718::TypedTransaction;
-use ethers::core::types::transaction::eip712::Eip712;
-use ethers::core::types::{Address, Signature as EthSig, H256};
-use ethers::core::utils::hash_message;
+use ethers_core::types::transaction::eip2718::TypedTransaction;
+use ethers_core::types::transaction::eip712::Eip712;
+use ethers_core::types::{Address, Signature as EthSig, H256};
+use ethers_core::utils::hash_message;
 use tracing::{debug, instrument, trace};
 
 mod utils;
@@ -32,7 +32,7 @@ use utils::{apply_eip155, verifying_key_to_address};
 /// use rusoto_core::Client;
 /// use rusoto_kms::{Kms, KmsClient};
 ///
-/// user ethers::signers::Signer;
+/// user ethers_signers::Signer;
 ///
 /// let client = Client::new_with(
 ///     EnvironmentProvider::default(),
@@ -241,7 +241,7 @@ impl AwsSigner {
 }
 
 #[async_trait::async_trait]
-impl ethers::signers::Signer for AwsSigner {
+impl ethers_signers::Signer for AwsSigner {
     type Error = AwsSignerError;
 
     #[instrument(err, skip(message))]
@@ -314,7 +314,7 @@ mod tests {
     use aws_credential_types::Credentials;
     use aws_sdk_kms::Client as KmsClient;
     use aws_types::region::Region;
-    use ethers::signers::Signer;
+    use ethers_signers::Signer;
 
     use super::*;
 

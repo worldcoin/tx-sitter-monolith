@@ -3,11 +3,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ethers::core::k256::ecdsa::SigningKey;
-use ethers::middleware::SignerMiddleware;
-use ethers::providers::{Http, Middleware, Provider};
-use ethers::signers::{LocalWallet, Signer};
-use ethers::types::{Address, H160, U256};
+use ethers_core::k256::ecdsa::SigningKey;
+use ethers_core::types::{Address, H160, U256};
+use ethers_middleware::SignerMiddleware;
+use ethers_providers::{Http, Middleware, Provider};
+use ethers_signers::{LocalWallet, Signer};
 use postgres_docker_utils::DockerContainerGuard;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
@@ -26,10 +26,10 @@ pub use self::service_builder::ServiceBuilder;
 pub mod prelude {
     pub use std::time::Duration;
 
-    pub use ethers::prelude::{Http, Provider};
-    pub use ethers::providers::Middleware;
-    pub use ethers::types::{Eip1559TransactionRequest, H256, U256};
-    pub use ethers::utils::parse_units;
+    pub use ethers_core::types::{Eip1559TransactionRequest, H256, U256};
+    pub use ethers_core::utils::parse_units;
+    pub use ethers_providers::Middleware;
+    pub use ethers_providers::{Http, Provider};
     pub use futures::stream::FuturesUnordered;
     pub use futures::StreamExt;
     pub use tx_sitter_client::apis::configuration::Configuration;

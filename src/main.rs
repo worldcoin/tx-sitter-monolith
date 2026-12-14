@@ -1,9 +1,10 @@
 use std::path::PathBuf;
 
 use clap::Parser;
-use telemetry_batteries::metrics::statsd::StatsdBattery;
-use telemetry_batteries::tracing::datadog::DatadogBattery;
-use telemetry_batteries::tracing::TracingShutdownHandle;
+use telemetry_batteries::{
+    MetricsBackend, MetricsConfig, StatsdConfig, TelemetryConfig,
+    TelemetryPreset,
+};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tx_sitter::config::load_config;
@@ -36,9 +37,9 @@ struct Args {
 async fn main() -> eyre::Result<()> {
     let args = Args::parse();
 
-    dotenv::dotenv().ok();
+    dotenvy::dotenv().ok();
     for path in &args.env_file {
-        dotenv::from_path(path)?;
+        dotenvy::from_path(path)?;
     }
 
     // Reparse the args to account for newly loaded env vars
@@ -50,39 +51,44 @@ async fn main() -> eyre::Result<()> {
 
     let config = load_config(args.config.iter().map(PathBuf::as_ref))?;
 
-    let _tracing_shutdown_handle =
-        if let Some(telemetry) = &config.service.telemetry {
-            let tracing_shutdown_handle = DatadogBattery::init(
-                telemetry.traces_endpoint.as_deref(),
-                &telemetry.service_name,
-                None,
-                true,
-            );
+    let _telemetry_guard = if let Some(telemetry) = &config.service.telemetry {
+        let metrics = telemetry
+            .metrics
+            .as_ref()
+            .map(|config| MetricsConfig {
+                backend: MetricsBackend::Statsd,
+                statsd: StatsdConfig {
+                    host: config.host.clone(),
+                    port: config.port,
+                    prefix: Some(config.prefix.clone()),
+                    queue_size: config.queue_size,
+                    buffer_size: config.buffer_size,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .unwrap_or_default();
 
-            if let Some(metrics_config) = &telemetry.metrics {
-                StatsdBattery::init(
-                    &metrics_config.host,
-                    metrics_config.port,
-                    metrics_config.queue_size,
-                    metrics_config.buffer_size,
-                    Some(&metrics_config.prefix),
-                )?;
-            }
+        Some(telemetry_batteries::init_with_config(TelemetryConfig {
+            preset: TelemetryPreset::Datadog,
+            service_name: Some(telemetry.service_name.clone()),
+            datadog_endpoint: telemetry.traces_endpoint.clone(),
+            metrics,
+            ..Default::default()
+        })?)
+    } else {
+        tracing_subscriber::registry()
+            .with(tracing_subscriber::fmt::layer().pretty().compact())
+            .with(tracing_subscriber::EnvFilter::from_default_env())
+            .with(tracing_error::ErrorLayer::default())
+            .init();
 
-            tracing_shutdown_handle
-        } else {
-            tracing_subscriber::registry()
-                .with(tracing_subscriber::fmt::layer().pretty().compact())
-                .with(tracing_subscriber::EnvFilter::from_default_env())
-                .with(tracing_error::ErrorLayer::default())
-                .init();
-
-            TracingShutdownHandle
-        };
+        None
+    };
 
     spawn_await_shutdown_task();
 
-    tracing::info!(?config, "Starting service");
+    tracing::info!("Starting service");
     let service = Service::new(config).await?;
     service.wait().await?;
 

@@ -1,4 +1,4 @@
-use ethers::types::U256;
+use ethers_core::types::U256;
 use serde::{Deserialize, Serialize};
 use sqlx::prelude::FromRow;
 

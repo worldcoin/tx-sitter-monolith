@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use ethers::providers::{Http, Middleware, Provider};
-use ethers::types::{Block, BlockNumber, H256};
+use ethers_core::types::{Block, BlockNumber, H256};
+use ethers_providers::{Http, Middleware, Provider};
 use eyre::{Context, ContextCompat};
 use futures::stream::FuturesUnordered;
 use futures::StreamExt;

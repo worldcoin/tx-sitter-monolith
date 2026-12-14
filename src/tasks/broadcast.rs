@@ -2,10 +2,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ethers::providers::Middleware;
-use ethers::types::transaction::eip2718::TypedTransaction;
-use ethers::types::transaction::eip2930::AccessList;
-use ethers::types::{Address, Eip1559TransactionRequest, NameOrAddress, H256};
+use ethers_core::types::transaction::eip2718::TypedTransaction;
+use ethers_core::types::transaction::eip2930::AccessList;
+use ethers_core::types::{
+    Address, Eip1559TransactionRequest, NameOrAddress, H256,
+};
+use ethers_providers::Middleware;
 use eyre::ContextCompat;
 use futures::stream::FuturesUnordered;
 use futures::StreamExt;
@@ -149,7 +151,7 @@ async fn broadcast_relayer_tx(
         .signer()
         .raw_signed_tx(&typed_transaction)
         .await?;
-    let tx_hash = H256::from(ethers::utils::keccak256(&raw_signed_tx));
+    let tx_hash = H256::from(ethers_core::utils::keccak256(&raw_signed_tx));
 
     tracing::debug!(
         relayer_id = relayer.id,

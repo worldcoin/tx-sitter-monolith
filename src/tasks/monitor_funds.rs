@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ethers::providers::Middleware;
-use ethers::types::{NameOrAddress, U256};
+use ethers_core::types::{NameOrAddress, U256};
+use ethers_providers::Middleware;
 use tokio::time::{self, MissedTickBehavior};
 
 use crate::app::App;
