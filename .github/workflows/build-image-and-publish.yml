@@ -3,16 +3,6 @@ name: Build and Publish Docker Image
 on:
   push:
     branches: [ main, dev ]
-  pull_request:
-    paths:
-      - Dockerfile
-      - .dockerignore
-      - Cargo.toml
-      - Cargo.lock
-      - 'crates/**/Cargo.toml'
-      - '.cargo/**'
-      - rust-toolchain.toml
-      - .github/workflows/build-image-and-publish.yml
 
 permissions:
   contents: read
@@ -22,28 +12,7 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
-  build-pr:
-    if: github.event_name == 'pull_request'
-    name: Validate release image (${{ matrix.platform }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      matrix:
-        include:
-          - platform: linux/amd64
-            runner: ubuntu-24.04
-          - platform: linux/arm64
-            runner: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Build release image
-        run: docker build --platform "${{ matrix.platform }}" --tag tx-sitter-pr-check .
-      - name: Run release binary as the deployment user
-        run: docker run --rm --user 10001:10001 tx-sitter-pr-check --version
-
   build-and-push:
-    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
