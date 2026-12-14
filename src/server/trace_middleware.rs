@@ -45,7 +45,14 @@ impl<E: Endpoint> Endpoint for TraceMiddlwareImpl<E> {
 
         let req_uri = req_uri_builder.build().expect("Invalid URI");
 
-        let span = tracing::span!(Level::INFO, "request", method = %req.method(), uri = %req_uri);
+        let span = tracing::span!(
+            Level::INFO,
+            "request",
+            method = %req.method(),
+            uri = %req_uri,
+            http.request.method = %req.method(),
+            otel.kind = "server",
+        );
 
         let parent = global::get_text_map_propagator(|propagator| {
             propagator.extract(&HeaderExtractor(req.headers()))

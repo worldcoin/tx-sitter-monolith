@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use clap::Parser;
+use eyre::WrapErr;
 use telemetry_batteries::{
     MetricsBackend, MetricsConfig, StatsdConfig, TelemetryConfig,
-    TelemetryPreset,
 };
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -55,27 +55,32 @@ async fn main() -> eyre::Result<()> {
         let metrics = telemetry
             .metrics
             .as_ref()
-            .map(|config| MetricsConfig {
-                backend: MetricsBackend::Statsd,
-                statsd: StatsdConfig {
-                    host: config.host.clone(),
-                    port: config.port,
-                    prefix: Some(config.prefix.clone()),
-                    queue_size: config.queue_size,
-                    buffer_size: config.buffer_size,
-                    ..Default::default()
-                },
-                ..Default::default()
+            .map(|config| {
+                let statsd = StatsdConfig::builder()
+                    .host(config.host.clone())
+                    .port(config.port)
+                    .prefix(config.prefix.clone())
+                    .queue_size(config.queue_size)
+                    .buffer_size(config.buffer_size)
+                    .build();
+
+                MetricsConfig::builder()
+                    .backend(MetricsBackend::Statsd)
+                    .statsd(statsd)
+                    .build()
             })
             .unwrap_or_default();
 
-        Some(telemetry_batteries::init_with_config(TelemetryConfig {
-            preset: TelemetryPreset::Datadog,
-            service_name: Some(telemetry.service_name.clone()),
-            datadog_endpoint: telemetry.traces_endpoint.clone(),
-            metrics,
-            ..Default::default()
-        })?)
+        let telemetry_config = TelemetryConfig::builder()
+            .service_name(telemetry.service_name.clone())
+            .maybe_datadog_endpoint(telemetry.traces_endpoint.clone())
+            .metrics(metrics)
+            .build();
+
+        Some(
+            telemetry_batteries::try_init_with_config(telemetry_config)
+                .wrap_err("Initializing telemetry")?,
+        )
     } else {
         tracing_subscriber::registry()
             .with(tracing_subscriber::fmt::layer().pretty().compact())

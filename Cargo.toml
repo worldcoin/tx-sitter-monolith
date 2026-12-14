@@ -23,7 +23,7 @@ aws-types = "1.8.0"
 base-api-types = { path = "crates/base-api-types" }
 
 # Company
-telemetry-batteries = { git = "https://github.com/worldcoin/telemetry-batteries", rev = "60438bdb0f04463b7f62697deacd75ac8ba88a81", default-features = false, features = ["metrics-statsd"] }
+telemetry-batteries = { version = "0.5.0", default-features = false, features = ["metrics-statsd"] }
 
 ## External
 async-trait = "0.1.74"
