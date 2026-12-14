@@ -62,6 +62,7 @@ reqwest = { version = "0.12.28", default-features = false, features = [
     "json",
     "rustls-tls",
 ] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs"] }
 serde = "1.0.136"
 serde_json = "1.0.157"
 sha3 = "0.10.8"

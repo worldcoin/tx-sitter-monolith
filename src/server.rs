@@ -525,8 +525,8 @@ async fn forward_rpc(
         .json(request)
         .send()
         .await
-        .and_then(reqwest::Response::error_for_status)
         .map_err(|error| rpc_transport_error(chain_id, error))?;
+    let status = response.status();
 
     let mut body = Vec::new();
     while let Some(chunk) = response
@@ -541,10 +541,27 @@ async fn forward_rpc(
         body.extend_from_slice(&chunk);
     }
 
-    serde_json::from_slice(&body).map_err(|error| {
-        tracing::warn!(chain_id, kind = ?error.classify(), "Invalid RPC response JSON");
+    let response: Value = serde_json::from_slice(&body).map_err(|error| {
+        tracing::warn!(chain_id, upstream_status = %status, kind = ?error.classify(), "Invalid RPC response JSON");
         poem::Error::from_status(StatusCode::BAD_GATEWAY)
-    })
+    })?;
+
+    if (status.is_client_error() || status.is_server_error())
+        && !is_matching_rpc_error(&response, request.id)
+    {
+        tracing::warn!(chain_id, upstream_status = %status, "RPC upstream error did not contain a matching JSON-RPC error");
+        return Err(poem::Error::from_status(StatusCode::BAD_GATEWAY));
+    }
+
+    Ok(response)
+}
+
+fn is_matching_rpc_error(response: &Value, request_id: i32) -> bool {
+    response["jsonrpc"].as_str() == Some("2.0")
+        && response["id"].as_i64() == Some(i64::from(request_id))
+        && response["error"]["code"].is_i64()
+        && response["error"]["message"].is_string()
+        && response.get("result").is_none()
 }
 
 fn rpc_transport_error(chain_id: u64, error: reqwest::Error) -> poem::Error {
@@ -552,7 +569,7 @@ fn rpc_transport_error(chain_id: u64, error: reqwest::Error) -> poem::Error {
     tracing::warn!(
         chain_id,
         is_timeout,
-        upstream_status = error.status().map(|status| status.as_u16()),
+        is_connect = error.is_connect(),
         "RPC proxy request failed"
     );
     poem::Error::from_status(if is_timeout {
@@ -671,24 +688,40 @@ mod tests {
 
         let endpoint = make(|request: Request| async move {
             match request.uri().path() {
-                "/valid" => {
+                path @ ("/valid" | "/bad-request" | "/server-error"
+                | "/wrong-id") => {
+                    let status = match path {
+                        "/valid" => StatusCode::OK,
+                        "/server-error" => StatusCode::SERVICE_UNAVAILABLE,
+                        _ => StatusCode::BAD_REQUEST,
+                    };
+                    let wrong_id = path == "/wrong-id";
                     let request: Value =
                         request.into_body().into_json().await.unwrap();
                     assert_eq!(request["method"], "eth_blockNumber");
+                    let id = if wrong_id {
+                        json!(2)
+                    } else {
+                        request["id"].clone()
+                    };
                     let response = json!({
                         "jsonrpc": "2.0",
-                        "id": request["id"],
-                        "error": {"code": -32000, "message": "RPC error"},
+                        "id": id,
+                        "error": {"code": -32000, "message": "RPC error", "data": "0x1234"},
                     });
-                    Json(response).into_response()
+                    (status, Json(response)).into_response()
                 }
                 "/upstream-error" => {
                     StatusCode::SERVICE_UNAVAILABLE.into_response()
                 }
                 "/invalid-json" => "invalid JSON".into_response(),
-                "/large" => {
-                    Response::builder()
-                        .body(vec![b' '; MAX_RPC_RESPONSE_BYTES + 1])
+                path @ ("/at-limit" | "/over-limit") => {
+                    let size = MAX_RPC_RESPONSE_BYTES
+                        + usize::from(path == "/over-limit");
+                    let mut body =
+                        br#"{"jsonrpc":"2.0","id":1,"result":"ok"}"#.to_vec();
+                    body.resize(size, b' ');
+                    Response::builder().body(body)
                 }
                 "/slow" => std::future::pending().await,
                 _ => StatusCode::NOT_FOUND.into_response(),
@@ -713,17 +746,32 @@ mod tests {
             .timeout(std::time::Duration::from_secs(5))
             .build()
             .unwrap();
+        for path in ["valid", "bad-request", "server-error"] {
+            let response = forward_rpc(
+                &client,
+                &format!("http://{address}/{path}"),
+                1,
+                &request,
+            )
+            .await
+            .unwrap();
+            assert_eq!(response["id"], 1);
+            assert_eq!(response["error"]["code"], -32000);
+            assert_eq!(response["error"]["data"], "0x1234");
+        }
+
         let response = forward_rpc(
             &client,
-            &format!("http://{address}/valid"),
+            &format!("http://{address}/at-limit"),
             1,
             &request,
         )
         .await
         .unwrap();
-        assert_eq!(response["error"]["code"], -32000);
+        assert_eq!(response["result"], "ok");
 
-        for path in ["upstream-error", "invalid-json", "large"] {
+        for path in ["upstream-error", "invalid-json", "wrong-id", "over-limit"]
+        {
             let url =
                 format!("http://{address}/{path}?test-credential=placeholder");
             let error =
