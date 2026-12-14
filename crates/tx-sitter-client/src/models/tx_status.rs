@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::models;
 
+/// Lifecycle status of a relayed transaction.
 #[derive(
     Clone,
     Copy,
@@ -23,9 +24,11 @@ use crate::models;
     Hash,
     Serialize,
     Deserialize,
+    Default,
 )]
 pub enum TxStatus {
     #[serde(rename = "pending")]
+    #[default]
     Pending,
     #[serde(rename = "mined")]
     Mined,
@@ -40,11 +43,5 @@ impl std::fmt::Display for TxStatus {
             Self::Mined => write!(f, "mined"),
             Self::Finalized => write!(f, "finalized"),
         }
-    }
-}
-
-impl Default for TxStatus {
-    fn default() -> TxStatus {
-        Self::Pending
     }
 }

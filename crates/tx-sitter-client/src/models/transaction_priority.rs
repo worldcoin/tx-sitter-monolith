@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::models;
 
+/// Priority used to select transaction fees.
 #[derive(
     Clone,
     Copy,
@@ -23,9 +24,11 @@ use crate::models;
     Hash,
     Serialize,
     Deserialize,
+    Default,
 )]
 pub enum TransactionPriority {
     #[serde(rename = "slowest")]
+    #[default]
     Slowest,
     #[serde(rename = "slow")]
     Slow,
@@ -46,11 +49,5 @@ impl std::fmt::Display for TransactionPriority {
             Self::Fast => write!(f, "fast"),
             Self::Fastest => write!(f, "fastest"),
         }
-    }
-}
-
-impl Default for TransactionPriority {
-    fn default() -> TransactionPriority {
-        Self::Slowest
     }
 }

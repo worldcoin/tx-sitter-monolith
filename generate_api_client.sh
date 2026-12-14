@@ -17,3 +17,7 @@ decimal-u256=base_api_types::DecimalU256,\
 h256=base_api_types::H256,\
 bytes=base_api_types::HexBytes,\
 hex-u256=base_api_types::HexU256
+
+# Derive enum defaults in the generated client.
+cargo clippy --fix --package tx-sitter-client --lib --allow-dirty --allow-staged
+cargo fmt --package tx-sitter-client

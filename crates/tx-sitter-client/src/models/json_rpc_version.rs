@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::models;
 
+/// JSON-RPC protocol version.
 #[derive(
     Clone,
     Copy,
@@ -23,9 +24,11 @@ use crate::models;
     Hash,
     Serialize,
     Deserialize,
+    Default,
 )]
 pub enum JsonRpcVersion {
     #[serde(rename = "2.0")]
+    #[default]
     Variant2Period0,
 }
 
@@ -34,11 +37,5 @@ impl std::fmt::Display for JsonRpcVersion {
         match self {
             Self::Variant2Period0 => write!(f, "2.0"),
         }
-    }
-}
-
-impl Default for JsonRpcVersion {
-    fn default() -> JsonRpcVersion {
-        Self::Variant2Period0
     }
 }

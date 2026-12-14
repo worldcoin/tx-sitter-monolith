@@ -10,6 +10,7 @@ use crate::db::data::{NetworkInfo, RelayerGasPriceLimit, RelayerInfo};
 
 pub mod secret_string;
 
+/// Priority used to select transaction fees.
 #[derive(
     Deserialize, Serialize, Debug, Clone, Copy, Default, sqlx::Type, Enum,
 )]
@@ -234,6 +235,7 @@ pub struct GetTxResponse {
     pub status: Option<TxStatus>,
 }
 
+/// Lifecycle status of a relayed transaction.
 #[derive(
     Debug, Clone, Serialize, Deserialize, Copy, PartialEq, Eq, sqlx::Type, Enum,
 )]
@@ -268,6 +270,7 @@ pub struct RpcResponse {
     pub jsonrpc: JsonRpcVersion,
 }
 
+/// JSON-RPC protocol version.
 #[derive(Debug, Serialize, Deserialize, Enum)]
 pub enum JsonRpcVersion {
     #[serde(rename = "2.0")]
