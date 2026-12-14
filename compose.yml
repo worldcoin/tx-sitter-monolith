@@ -27,7 +27,8 @@ services:
       # Test only API KEY - used for local deployments & testing
       - TX_SITTER__SERVICE__PREDEFINED__RELAYER__API_KEY=G5CKNF3BTS2hRl60bpdYMNPqXvXsP-QZd2lrtmgctsk=
       - TX_SITTER__SERVER__HOST=0.0.0.0:3000
-      - TX_SITTER__SERVER__DISABLE_AUTH=true
+      - TX_SITTER__SERVER__USERNAME
+      - TX_SITTER__SERVER__PASSWORD
       - RUST_LOG=info
 
   db:

@@ -9,7 +9,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tx_sitter::config::load_config;
 use tx_sitter::service::Service;
-use tx_sitter::shutdown::spawn_await_shutdown_task;
+use tx_sitter::shutdown::await_shutdown_signal;
 
 #[derive(Parser)]
 #[command(author, version, about)]
@@ -91,11 +91,9 @@ async fn main() -> eyre::Result<()> {
         None
     };
 
-    spawn_await_shutdown_task();
-
     tracing::info!("Starting service");
-    let service = Service::new(config).await?;
-    service.wait().await?;
-
-    Ok(())
+    tokio::select! {
+        result = await_shutdown_signal() => result.wrap_err("Waiting for shutdown signal"),
+        result = async { Service::new(config).await?.wait().await } => result,
+    }
 }

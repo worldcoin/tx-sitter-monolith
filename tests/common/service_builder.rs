@@ -90,8 +90,8 @@ impl ServiceBuilder {
                     Ipv4Addr::new(127, 0, 0, 1),
                     0,
                 )),
-                username: None,
-                password: None,
+                username: Some("test-admin".to_string().into()),
+                password: Some("test-password".to_string().into()),
                 server_address: None,
             },
             database: DatabaseConfig::connection_string(db_url),
@@ -119,7 +119,10 @@ impl ServiceBuilder {
         let client_config =
             tx_sitter_client::apis::configuration::ConfigurationBuilder::new()
                 .base_path(format!("http://{}", service.local_addr()))
-                .basic_auth("".to_string(), Some("".to_string()))
+                .basic_auth(
+                    "test-admin".to_string(),
+                    Some("test-password".to_string()),
+                )
                 .build();
 
         Ok((service, client_config))

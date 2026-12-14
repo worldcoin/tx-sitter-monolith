@@ -19,6 +19,7 @@ use url::Url;
 
 use crate::api_key::ApiKey;
 use crate::app::App;
+use crate::db::data::RpcKind;
 use crate::db::CreateResult;
 use crate::service::Service;
 use crate::task_runner::TaskRunner;
@@ -502,25 +503,63 @@ impl RelayerApi {
             .await?
             .context("Missing relayer")?;
 
-        // TODO: Cache?
-        let http_provider = app.http_provider(relayer_info.chain_id).await?;
-        let url = http_provider.url();
-
-        let response = reqwest::Client::new()
-            .post(url.clone())
-            .json(&req)
-            .send()
-            .await
-            .map_err(|err| {
-                eyre::eyre!("Error sending request to {}: {}", url, err)
-            })?;
-
-        let response: Value = response.json().await.map_err(|err| {
-            eyre::eyre!("Error parsing response from {}: {}", url, err)
-        })?;
+        let chain_id = relayer_info.chain_id;
+        let url = app.db.get_network_rpc(chain_id, RpcKind::Http).await?;
+        let response =
+            forward_rpc(&app.rpc_client, &url, chain_id, &req).await?;
 
         Ok(Json(response))
     }
+}
+
+const MAX_RPC_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
+async fn forward_rpc(
+    client: &reqwest::Client,
+    url: &str,
+    chain_id: u64,
+    request: &RpcRequest,
+) -> Result<Value> {
+    let mut response = client
+        .post(url)
+        .json(request)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|error| rpc_transport_error(chain_id, error))?;
+
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| rpc_transport_error(chain_id, error))?
+    {
+        if chunk.len() > MAX_RPC_RESPONSE_BYTES - body.len() {
+            tracing::warn!(chain_id, "RPC response exceeded the size limit");
+            return Err(poem::Error::from_status(StatusCode::BAD_GATEWAY));
+        }
+        body.extend_from_slice(&chunk);
+    }
+
+    serde_json::from_slice(&body).map_err(|error| {
+        tracing::warn!(chain_id, kind = ?error.classify(), "Invalid RPC response JSON");
+        poem::Error::from_status(StatusCode::BAD_GATEWAY)
+    })
+}
+
+fn rpc_transport_error(chain_id: u64, error: reqwest::Error) -> poem::Error {
+    let is_timeout = error.is_timeout();
+    tracing::warn!(
+        chain_id,
+        is_timeout,
+        upstream_status = error.status().map(|status| status.as_u16()),
+        "RPC proxy request failed"
+    );
+    poem::Error::from_status(if is_timeout {
+        StatusCode::GATEWAY_TIMEOUT
+    } else {
+        StatusCode::BAD_GATEWAY
+    })
 }
 
 fn default_false() -> bool {
@@ -619,4 +658,93 @@ fn create_api_service(
     }
 
     api_service
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn rpc_proxy_forwards_json_and_bounds_upstream_failures() {
+        use poem::{endpoint::make, Request, Response};
+        use serde_json::json;
+
+        let endpoint = make(|request: Request| async move {
+            match request.uri().path() {
+                "/valid" => {
+                    let request: Value =
+                        request.into_body().into_json().await.unwrap();
+                    assert_eq!(request["method"], "eth_blockNumber");
+                    let response = json!({
+                        "jsonrpc": "2.0",
+                        "id": request["id"],
+                        "error": {"code": -32000, "message": "RPC error"},
+                    });
+                    Json(response).into_response()
+                }
+                "/upstream-error" => {
+                    StatusCode::SERVICE_UNAVAILABLE.into_response()
+                }
+                "/invalid-json" => "invalid JSON".into_response(),
+                "/large" => {
+                    Response::builder()
+                        .body(vec![b' '; MAX_RPC_RESPONSE_BYTES + 1])
+                }
+                "/slow" => std::future::pending().await,
+                _ => StatusCode::NOT_FOUND.into_response(),
+            }
+        });
+        let acceptor = TcpListener::bind("127.0.0.1:0")
+            .into_acceptor()
+            .await
+            .unwrap();
+        let address = *acceptor.local_addr()[0].as_socket_addr().unwrap();
+        let server = tokio::spawn(
+            poem::Server::new_with_acceptor(acceptor).run(endpoint),
+        );
+
+        let request = RpcRequest {
+            id: 1,
+            method: "eth_blockNumber".into(),
+            params: json!([]),
+            jsonrpc: crate::types::JsonRpcVersion::V2,
+        };
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let response = forward_rpc(
+            &client,
+            &format!("http://{address}/valid"),
+            1,
+            &request,
+        )
+        .await
+        .unwrap();
+        assert_eq!(response["error"]["code"], -32000);
+
+        for path in ["upstream-error", "invalid-json", "large"] {
+            let url =
+                format!("http://{address}/{path}?test-credential=placeholder");
+            let error =
+                forward_rpc(&client, &url, 1, &request).await.unwrap_err();
+            assert_eq!(error.status(), StatusCode::BAD_GATEWAY);
+            assert!(!format!("{error:?}").contains("test-credential"));
+        }
+
+        let fast_timeout = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_millis(100))
+            .build()
+            .unwrap();
+        let error = forward_rpc(
+            &fast_timeout,
+            &format!("http://{address}/slow"),
+            1,
+            &request,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.status(), StatusCode::GATEWAY_TIMEOUT);
+        server.abort();
+    }
 }
