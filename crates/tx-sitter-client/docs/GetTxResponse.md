@@ -11,7 +11,7 @@ Name | Type | Description | Notes
 **gas_limit** | [**base_api_types::DecimalU256**](base_api_types::DecimalU256.md) | A decimal 256-bit unsigned integer | [default to 0]
 **nonce** | **i32** |  | 
 **tx_hash** | Option<[**base_api_types::H256**](base_api_types::H256.md)> | A hex encoded 256-bit hash | [optional][default to 0x0000000000000000000000000000000000000000000000000000000000000000]
-**status** | Option<[**models::TxStatus**](TxStatus.md)> |  | [optional]
+**status** | Option<[**models::TxStatus**](TxStatus.md)> |  | [optional][default to null]
 
 [[Back to Model list]](../README.md#documentation-for-models) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to README]](../README.md)
 
