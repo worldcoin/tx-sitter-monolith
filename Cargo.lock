@@ -3692,7 +3692,6 @@ version = "0.1.0"
 dependencies = [
  "eyre",
  "test-case",
- "tokio",
 ]
 
 [[package]]
@@ -5431,7 +5430,6 @@ dependencies = [
  "bytes",
  "libc",
  "mio",
- "parking_lot",
  "pin-project-lite",
  "signal-hook-registry",
  "socket2 0.6.7",
@@ -5890,7 +5888,6 @@ dependencies = [
  "serde_repr",
  "serde_with",
  "url",
- "uuid 1.29.3",
 ]
 
 [[package]]
@@ -6052,7 +6049,6 @@ checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
 dependencies = [
  "getrandom 0.4.4",
  "js-sys",
- "serde_core",
  "wasm-bindgen",
 ]
 
