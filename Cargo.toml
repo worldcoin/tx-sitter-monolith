@@ -23,7 +23,7 @@ aws-types = "1.8.0"
 base-api-types = { path = "crates/base-api-types" }
 
 # Company
-telemetry-batteries = { git = "https://github.com/worldcoin/telemetry-batteries", rev = "b632ff6d91c4d6ff722f64ba73111447590314cf", default-features = false, features = ["metrics-statsd"] }
+telemetry-batteries = { git = "https://github.com/worldcoin/telemetry-batteries", rev = "60438bdb0f04463b7f62697deacd75ac8ba88a81", default-features = false, features = ["metrics-statsd"] }
 
 ## External
 async-trait = "0.1.74"
@@ -44,7 +44,7 @@ hex = "0.4.3"
 humantime = "2.1.0"
 humantime-serde = "1.1.1"
 itertools = "0.12.0"
-metrics = "0.24"
+metrics = "0.25"
 num-bigint = "0.4.4"
 opentelemetry-http = "0.32"
 poem = { version = "3.1.12", features = ["eyre06"] }
