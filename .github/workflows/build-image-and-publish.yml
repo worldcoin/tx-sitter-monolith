@@ -4,6 +4,15 @@ on:
   push:
     branches: [ main, dev ]
   pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - Cargo.toml
+      - Cargo.lock
+      - 'crates/**/Cargo.toml'
+      - '.cargo/**'
+      - rust-toolchain.toml
+      - .github/workflows/build-image-and-publish.yml
 
 permissions:
   contents: read
