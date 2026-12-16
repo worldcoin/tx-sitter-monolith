@@ -10,73 +10,78 @@ members = ["crates/*"]
 
 [dependencies]
 ## AWS
-aws-config = { version = "1.4.0", features = ["behavior-version-latest"] }
-aws-credential-types = { version = "1.2.0", features = [
+aws-config = { version = "1.14.0", features = ["behavior-version-latest"] }
+aws-credential-types = { version = "1.3.2", features = [
     "hardcoded-credentials",
 ] }
-aws-sdk-kms = "1.26.0"
-aws-smithy-runtime-api = "1.6.0"
-aws-smithy-types = "1.1.9"
-aws-types = "1.2.1"
+aws-sdk-kms = "1.136.0"
+aws-smithy-runtime-api = "1.23.0"
+aws-smithy-types = "1.10.0"
+aws-types = "1.8.0"
 
 # Internal
-postgres-docker-utils = { path = "crates/postgres-docker-utils" }
 base-api-types = { path = "crates/base-api-types" }
-tx-sitter-client = { path = "crates/tx-sitter-client" }
 
 # Company
-telemetry-batteries = { git = "https://github.com/worldcoin/telemetry-batteries", rev = "1b11fa889e9fea6513f474aa968948fb0b386b4e" }
+telemetry-batteries = { version = "0.5.0", default-features = false, features = [
+    "metrics-statsd",
+    "rustls",
+] }
 
 ## External
 async-trait = "0.1.74"
-base64 = "0.21.5"
+base64 = "0.22.1"
 bigdecimal = "0.4.2"
 chrono = "0.4"
 clap = { version = "4.3.0", features = ["env", "derive"] }
-config = "0.13.3"
-dotenv = "0.15.0"
-ethers = { version = "2.0.11", features = ["ws"] }
+config = { version = "0.15.27", default-features = false, features = ["toml"] }
+dotenvy = "0.15.7"
+ethers-core = { version = "2.0.14", default-features = false }
+ethers-middleware = { version = "2.0.14", default-features = false, features = ["rustls"] }
+ethers-providers = { version = "2.0.14", default-features = false, features = ["rustls", "ws"] }
+ethers-signers = { version = "2.0.14", default-features = false }
 eyre = "0.6.3"
 color-eyre = "0.6.3"
 futures = "0.3"
 hex = "0.4.3"
-hex-literal = "0.4.1"
 humantime = "2.1.0"
 humantime-serde = "1.1.1"
-hyper = "0.14.27"
 itertools = "0.12.0"
-metrics = "0.23.0"
+metrics = "0.25"
 num-bigint = "0.4.4"
-poem = { version = "3", features = ["eyre06"] }
-poem-openapi = { version = "5", features = [
+opentelemetry-http = "0.32"
+poem = { version = "3.1.12", features = ["eyre06"] }
+poem-openapi = { version = "5.1.16", features = [
     "openapi-explorer",
     "rapidoc",
     "redoc",
     "swagger-ui",
 ] }
-rand = "0.8.5"
-reqwest = { version = "0.12.8", default-features = false, features = [
+rand = "0.8.8"
+reqwest = { version = "0.12.28", default-features = false, features = [
+    "json",
     "rustls-tls",
 ] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs"] }
 serde = "1.0.136"
-serde_json = "1.0.91"
+serde_json = "1.0.157"
 sha3 = "0.10.8"
 spki = "0.7.2"
-sqlx = { version = "0.7.2", features = [
+sqlx = { version = "0.8.6", default-features = false, features = [
     "time",
     "chrono",
     "runtime-tokio",
-    "tls-rustls",
+    "tls-rustls-ring-webpki",
     "postgres",
     "migrate",
+    "macros",
     "bigdecimal",
 ] }
-strum = { version = "0.25.0", features = ["derive"] }
-thiserror = "1.0.50"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }
 toml = "0.8.8"
 tracing = { version = "0.1", features = ["log"] }
-tracing-subscriber = { version = "0.3", default-features = false, features = [
+tracing-subscriber = { version = "0.3.23", default-features = false, features = [
     "env-filter",
     "std",
     "fmt",
@@ -84,14 +89,16 @@ tracing-subscriber = { version = "0.3", default-features = false, features = [
     "ansi",
 ] }
 tracing-error = "0.2.0"
-url = "2.4.1"
-uuid = { version = "0.8", features = ["v4"] }
+url = "2.5.9"
+uuid = { version = "1.29.3", features = ["v4"] }
 version = "3.0.0"
-regex = "1.10.4"
 
 [dev-dependencies]
+hex-literal = "0.4.1"
 indoc = "2.0.3"
+postgres-docker-utils = { path = "crates/postgres-docker-utils" }
 test-case = "3.1.0"
+tx-sitter-client = { path = "crates/tx-sitter-client" }
 
 [features]
 default = ["default-config"]

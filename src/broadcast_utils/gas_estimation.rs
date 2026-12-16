@@ -1,4 +1,4 @@
-use ethers::types::{FeeHistory, U256};
+use ethers_core::types::{FeeHistory, U256};
 use eyre::ContextCompat;
 use serde::{Deserialize, Serialize};
 
@@ -51,7 +51,7 @@ fn estimate_percentile(
 
 #[cfg(test)]
 mod tests {
-    use ethers::types::{FeeHistory, U256};
+    use ethers_core::types::{FeeHistory, U256};
 
     use super::*;
 

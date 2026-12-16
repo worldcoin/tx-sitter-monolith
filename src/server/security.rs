@@ -19,16 +19,13 @@ impl BasicAuth {
         username: &str,
         password: &str,
     ) -> Result<()> {
-        if let Some((expected_user, expected_pass)) = expected {
-            if expected_user != username || expected_pass != password {
-                return Err(poem::error::Error::from_string(
-                    "Unauthorized".to_string(),
-                    poem::http::StatusCode::UNAUTHORIZED,
-                ));
-            }
+        if expected == Some((username, password)) {
+            return Ok(());
         }
 
-        Ok(())
+        Err(poem::error::Error::from_status(
+            poem::http::StatusCode::UNAUTHORIZED,
+        ))
     }
 }
 
@@ -59,8 +56,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn check_credentials_succeeds_when_none_configured() {
-        assert!(BasicAuth::check_credentials(None, "any", "any").is_ok());
+    fn check_credentials_fails_when_none_configured() {
+        let error =
+            BasicAuth::check_credentials(None, "any", "any").unwrap_err();
+        assert_eq!(error.status(), poem::http::StatusCode::UNAUTHORIZED);
     }
 
     #[test]

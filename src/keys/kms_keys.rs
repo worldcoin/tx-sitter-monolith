@@ -1,6 +1,6 @@
 use aws_config::BehaviorVersion;
 use aws_sdk_kms::types::{KeySpec, KeyUsageType, Tag};
-use ethers::signers::Signer;
+use ethers_signers::Signer;
 use eyre::{Context, ContextCompat};
 
 use super::{KeysSource, UniversalSigner};

@@ -1,6 +1,8 @@
-use ethers::middleware::SignerMiddleware;
-use ethers::providers::{Http, Provider, Ws};
-use ethers::signers::Signer;
+use std::time::Duration;
+
+use ethers_middleware::SignerMiddleware;
+use ethers_providers::{Http, Provider, Ws};
+use ethers_signers::Signer;
 use eyre::Context;
 
 use crate::api_key::ApiKey;
@@ -19,10 +21,23 @@ pub struct App {
     pub keys_source: Box<dyn KeysSource>,
 
     pub db: Database,
+
+    pub(crate) rpc_client: reqwest::Client,
 }
 
 impl App {
     pub async fn new(config: Config) -> eyre::Result<Self> {
+        config.server.validate_admin_credentials()?;
+        if config.server.credentials().is_none() {
+            tracing::info!("Admin API disabled because credentials are absent");
+        }
+
+        let rpc_client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(3))
+            .timeout(Duration::from_secs(15))
+            .build()
+            .context("Initializing the RPC proxy client")?;
+
         tracing::info!("Initializing keys source");
         let keys_source = init_keys_source(&config).await?;
 
@@ -33,6 +48,7 @@ impl App {
             config,
             keys_source,
             db,
+            rpc_client,
         })
     }
 

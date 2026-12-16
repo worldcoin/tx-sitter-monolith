@@ -1,6 +1,5 @@
-use ethers::types::H256;
+use ethers_core::types::H256;
 use serde::{Deserialize, Serialize};
-use sqlx::database::{HasArguments, HasValueRef};
 use sqlx::postgres::{PgHasArrayType, PgTypeInfo};
 use sqlx::Database;
 
@@ -14,7 +13,7 @@ where
     [u8; 32]: sqlx::Decode<'r, DB>,
 {
     fn decode(
-        value: <DB as HasValueRef<'r>>::ValueRef,
+        value: DB::ValueRef<'r>,
     ) -> Result<Self, sqlx::error::BoxDynError> {
         let bytes = <[u8; 32] as sqlx::Decode<DB>>::decode(value)?;
 
@@ -31,8 +30,8 @@ where
 {
     fn encode_by_ref(
         &self,
-        buf: &mut <DB as HasArguments<'q>>::ArgumentBuffer,
-    ) -> sqlx::encode::IsNull {
+        buf: &mut DB::ArgumentBuffer<'q>,
+    ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
         <[u8; 32] as sqlx::Encode<DB>>::encode_by_ref(&self.0 .0, buf)
     }
 }

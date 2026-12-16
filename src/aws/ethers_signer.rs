@@ -7,13 +7,13 @@ use aws_sdk_kms::operation::get_public_key::{
 use aws_sdk_kms::operation::sign::{SignError, SignOutput};
 use aws_sdk_kms::types::{MessageType, SigningAlgorithmSpec};
 use aws_smithy_types::Blob;
-use ethers::core::k256::ecdsa::{
+use ethers_core::k256::ecdsa::{
     Error as K256Error, Signature as KSig, VerifyingKey,
 };
-use ethers::core::types::transaction::eip2718::TypedTransaction;
-use ethers::core::types::transaction::eip712::Eip712;
-use ethers::core::types::{Address, Signature as EthSig, H256};
-use ethers::core::utils::hash_message;
+use ethers_core::types::transaction::eip2718::TypedTransaction;
+use ethers_core::types::transaction::eip712::Eip712;
+use ethers_core::types::{Address, Signature as EthSig, H256};
+use ethers_core::utils::hash_message;
 use tracing::{debug, instrument, trace};
 
 mod utils;
@@ -32,7 +32,7 @@ use utils::{apply_eip155, verifying_key_to_address};
 /// use rusoto_core::Client;
 /// use rusoto_kms::{Kms, KmsClient};
 ///
-/// user ethers::signers::Signer;
+/// user ethers_signers::Signer;
 ///
 /// let client = Client::new_with(
 ///     EnvironmentProvider::default(),
@@ -241,7 +241,7 @@ impl AwsSigner {
 }
 
 #[async_trait::async_trait]
-impl ethers::signers::Signer for AwsSigner {
+impl ethers_signers::Signer for AwsSigner {
     type Error = AwsSignerError;
 
     #[instrument(err, skip(message))]
@@ -314,27 +314,17 @@ mod tests {
     use aws_credential_types::Credentials;
     use aws_sdk_kms::Client as KmsClient;
     use aws_types::region::Region;
-    use ethers::signers::Signer;
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use ethers_core::k256::{
+        ecdsa::SigningKey, pkcs8::EncodePublicKey, PublicKey,
+    };
+    use ethers_signers::Signer;
+    use poem::listener::{Acceptor, Listener, TcpListener};
+    use poem::{endpoint::make, Request};
+    use serde_json::{json, Value};
 
     use super::*;
 
-    #[allow(dead_code)]
-    async fn static_client() -> KmsClient {
-        let access_key = "".to_owned();
-        let secret_access_key = "".to_owned();
-
-        let credentials =
-            Credentials::from_keys(access_key, secret_access_key, None);
-        let config = aws_config::defaults(BehaviorVersion::latest())
-            .credentials_provider(credentials)
-            .region(Region::new("us-west-1"))
-            .load()
-            .await;
-
-        aws_sdk_kms::Client::new(&config)
-    }
-
-    #[allow(dead_code)]
     async fn env_client() -> KmsClient {
         let config = aws_config::defaults(BehaviorVersion::latest())
             .region(Region::new("us-west-1"))
@@ -345,12 +335,79 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn it_signs_messages() {
+    async fn signs_a_message_via_kms_protocol() {
+        let body = b"KMS signer test";
+        let digest: [u8; 32] = hash_message(body).into();
+        let signing_key = SigningKey::from_bytes((&[1; 32]).into()).unwrap();
+        let key = signing_key.verifying_key();
+        let public_key =
+            PublicKey::from_sec1_bytes(key.to_encoded_point(false).as_bytes())
+                .unwrap();
+        let public_key =
+            STANDARD.encode(public_key.to_public_key_der().unwrap().as_bytes());
+        let (signature, _) =
+            signing_key.sign_prehash_recoverable(&digest).unwrap();
+        let signature = STANDARD.encode(signature.to_der().as_bytes());
+
+        let endpoint = make(move |request: Request| {
+            let public_key = public_key.clone();
+            let signature = signature.clone();
+            async move {
+                let target = request.headers()["x-amz-target"].clone();
+                let request: Value =
+                    request.into_body().into_json().await.unwrap();
+                assert_eq!(request["KeyId"], "test-key");
+                poem::web::Json(match target.to_str().unwrap() {
+                    "TrentService.GetPublicKey" => {
+                        json!({"PublicKey": public_key})
+                    }
+                    "TrentService.Sign" => {
+                        assert_eq!(request["MessageType"], "DIGEST");
+                        assert_eq!(
+                            request["SigningAlgorithm"],
+                            "ECDSA_SHA_256"
+                        );
+                        assert_eq!(request["Message"], STANDARD.encode(digest));
+                        json!({"Signature": signature})
+                    }
+                    other => panic!("Unexpected KMS operation {other}"),
+                })
+            }
+        });
+        let acceptor = TcpListener::bind("127.0.0.1:0")
+            .into_acceptor()
+            .await
+            .unwrap();
+        let address = *acceptor.local_addr()[0].as_socket_addr().unwrap();
+        let server = tokio::spawn(
+            poem::Server::new_with_acceptor(acceptor).run(endpoint),
+        );
+        let config = aws_sdk_kms::Config::builder()
+            .behavior_version(BehaviorVersion::latest())
+            .region(Region::new("us-west-1"))
+            .credentials_provider(Credentials::from_keys("test", "test", None))
+            .endpoint_url(format!("http://{address}"))
+            .build();
+        let signer =
+            AwsSigner::new(KmsClient::from_conf(config), "test-key", 1)
+                .await
+                .unwrap();
+        assert_eq!(signer.address(), verifying_key_to_address(key));
+        signer
+            .sign_message(body)
+            .await
+            .unwrap()
+            .verify(body.as_slice(), signer.address())
+            .unwrap();
+        server.abort();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires AWS credentials and AWS_KEY_ID for a secp256k1 test key"]
+    async fn signs_messages_with_live_kms() {
         let chain_id = 1;
-        let key_id = match std::env::var("AWS_KEY_ID") {
-            Ok(id) => id,
-            _ => return,
-        };
+        let key_id = std::env::var("AWS_KEY_ID")
+            .expect("Set AWS_KEY_ID to a secp256k1 test key");
         let client = env_client().await;
         let signer = AwsSigner::new(client, key_id, chain_id).await.unwrap();
 

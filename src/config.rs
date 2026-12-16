@@ -121,10 +121,19 @@ pub struct ServerConfig {
 
 impl ServerConfig {
     pub fn credentials(&self) -> Option<(&str, &str)> {
-        let username = self.username.as_deref()?;
-        let password = self.password.as_deref()?;
+        let username = self.username.as_deref().filter(|s| !s.is_empty())?;
+        let password = self.password.as_deref().filter(|s| !s.is_empty())?;
 
         Some((username, password))
+    }
+
+    pub(crate) fn validate_admin_credentials(&self) -> eyre::Result<()> {
+        if (self.username.is_some() || self.password.is_some())
+            && self.credentials().is_none()
+        {
+            eyre::bail!("Admin authentication requires both server.username and server.password to be non-empty");
+        }
+        Ok(())
     }
 }
 
@@ -366,6 +375,26 @@ mod tests {
         let toml = toml::to_string_pretty(&config).unwrap();
 
         assert_eq!(toml, WITH_DB_PARTS);
+    }
+
+    #[test]
+    fn validates_admin_credentials() {
+        for (username, password, valid) in [
+            (None, None, true),
+            (Some("admin"), None, false),
+            (None, Some("password"), false),
+            (Some("admin"), Some(""), false),
+            (Some(""), Some("password"), false),
+            (Some("admin"), Some("password"), true),
+        ] {
+            let config = ServerConfig {
+                host: SocketAddr::from(([127, 0, 0, 1], 3000)),
+                username: username.map(|s| s.to_owned().into()),
+                password: password.map(|s| s.to_owned().into()),
+                server_address: None,
+            };
+            assert_eq!(config.validate_admin_credentials().is_ok(), valid);
+        }
     }
 
     #[test]

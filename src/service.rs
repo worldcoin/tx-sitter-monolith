@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use ethers::signers::{Signer, Wallet};
+use ethers_signers::{Signer, Wallet};
 use tokio::task::JoinHandle;
 
 use crate::app::App;

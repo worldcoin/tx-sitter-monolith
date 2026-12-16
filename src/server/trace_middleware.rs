@@ -1,7 +1,11 @@
-use poem::http::uri::Builder;
+use std::borrow::Cow;
+
+use opentelemetry_http::HeaderExtractor;
 use poem::{Endpoint, IntoResponse, Middleware, Request, Response, Result};
-use telemetry_batteries::tracing::{trace_from_headers, trace_to_headers};
-use tracing::{Instrument, Level};
+use telemetry_batteries::opentelemetry::global;
+use telemetry_batteries::tracing::trace_to_headers;
+use telemetry_batteries::tracing_opentelemetry::OpenTelemetrySpanExt;
+use tracing::{field, Instrument, Level, Span};
 
 pub struct TraceMiddleware;
 
@@ -19,53 +23,46 @@ impl<E: Endpoint> Endpoint for TraceMiddlwareImpl<E> {
     type Output = Response;
 
     async fn call(&self, req: Request) -> Result<Self::Output> {
-        let obfuscated_uri_path = if req.uri().path().starts_with("/1/api") {
-            // Regex to hide the api token in a url like /1/api/<API_TOKEN>/...
-            let re = regex::Regex::new(r"/1/api/([^/]+)/").unwrap();
-            re.replace(req.uri().path(), "/1/api/.../")
-        } else {
-            req.uri().path().into()
-        };
+        let span = tracing::span!(
+            Level::INFO,
+            "request",
+            method = %req.method(),
+            uri = %trace_path(req.uri()),
+            http.request.method = %req.method(),
+            http.response.status_code = field::Empty,
+            otel.kind = "server",
+            otel.status_code = field::Empty,
+        );
 
-        let mut req_uri_builder = Builder::from(req.uri().clone());
-        if let Some(path_and_query) = req.uri().path_and_query() {
-            let q = path_and_query.query();
-
-            let new_p_and_q = if let Some(q) = q {
-                format!("{obfuscated_uri_path}?{q}")
-            } else {
-                obfuscated_uri_path.to_string()
-            };
-
-            req_uri_builder = req_uri_builder.path_and_query(new_p_and_q);
-        }
-
-        let req_uri = req_uri_builder.build().expect("Invalid URI");
-
-        let span = tracing::span!(Level::INFO, "request", method = %req.method(), uri = %req_uri);
+        let parent = global::get_text_map_propagator(|propagator| {
+            propagator.extract(&HeaderExtractor(req.headers()))
+        });
+        // Local tracing can run without an OpenTelemetry layer.
+        let _ = span.set_parent(parent);
 
         let res = async move {
-            trace_from_headers(req.headers());
-
             tracing::debug!("started processing request");
 
             let res = self.0.call(req).await;
             let mut response = match res {
                 Ok(r) => r.into_response(),
                 Err(err) => {
-                    let stacktrace = format!("{err:?}");
-                    let message = err.to_string();
-
-                    tracing::error!(error.message = message, error.stack = stacktrace, error.kind = "Error", "error processing request");
+                    if err.status().is_server_error() {
+                        tracing::error!(error.message = %err, error.stack = ?err, error.kind = "Error", "error processing request");
+                    }
 
                     err.into_response()
                 },
             };
 
-            if response.status().is_server_error() {
-                tracing::error!(status = %response.status(), "finished processing request");
-            } else if response.status().is_client_error() {
-                tracing::warn!(status = %response.status(), "finished processing request");
+            let status = response.status();
+            let span = Span::current();
+            span.record("http.response.status_code", status.as_u16());
+            if status.is_server_error() {
+                span.record("otel.status_code", "ERROR");
+                tracing::error!(%status, "finished processing request");
+            } else if status.is_client_error() {
+                tracing::warn!(%status, "finished processing request");
             } else {
                 tracing::debug!(status = %response.status(), "finished processing request");
             }
@@ -76,5 +73,32 @@ impl<E: Endpoint> Endpoint for TraceMiddlwareImpl<E> {
         }.instrument(span).await;
 
         Ok(res)
+    }
+}
+
+fn trace_path(uri: &poem::http::Uri) -> Cow<'_, str> {
+    let path = uri.path();
+    match path.strip_prefix("/1/api/") {
+        Some(rest) => match rest.split_once('/') {
+            Some((_, suffix)) => format!("/1/api/.../{suffix}").into(),
+            None => "/1/api/...".into(),
+        },
+        None => path.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trace_paths_omit_queries_and_relayer_credentials() {
+        for (uri, expected) in [
+            ("/health?example=value", "/health"),
+            ("/1/api/example-token/rpc?example=value", "/1/api/.../rpc"),
+            ("/1/api/example-token", "/1/api/..."),
+        ] {
+            assert_eq!(trace_path(&uri.parse().unwrap()), expected);
+        }
     }
 }

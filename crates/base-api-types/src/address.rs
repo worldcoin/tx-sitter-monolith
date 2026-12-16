@@ -4,10 +4,10 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct Address(pub ethers::types::Address);
+pub struct Address(pub ethers_core::types::Address);
 
-impl From<ethers::types::Address> for Address {
-    fn from(value: ethers::types::Address) -> Self {
+impl From<ethers_core::types::Address> for Address {
+    fn from(value: ethers_core::types::Address) -> Self {
         Self(value)
     }
 }
@@ -15,9 +15,9 @@ impl From<ethers::types::Address> for Address {
 impl poem_openapi::types::Type for Address {
     const IS_REQUIRED: bool = true;
 
-    type RawValueType = ethers::types::Address;
+    type RawValueType = ethers_core::types::Address;
 
-    type RawElementValueType = ethers::types::Address;
+    type RawElementValueType = ethers_core::types::Address;
 
     fn name() -> std::borrow::Cow<'static, str> {
         "string(address)".into()
@@ -67,7 +67,7 @@ impl ToJSON for Address {
 
 #[cfg(test)]
 mod tests {
-    use ethers::types::H160;
+    use ethers_core::types::H160;
     use hex_literal::hex;
 
     use super::*;

@@ -1,9 +1,8 @@
 use std::borrow::Cow;
 
 use base_api_types::DecimalU256;
-use ethers::types::U256;
+use ethers_core::types::U256;
 use serde::{Deserialize, Serialize};
-use sqlx::database::{HasArguments, HasValueRef};
 use sqlx::Database;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -38,7 +37,7 @@ where
     [u8; 32]: sqlx::Decode<'r, DB>,
 {
     fn decode(
-        value: <DB as HasValueRef<'r>>::ValueRef,
+        value: DB::ValueRef<'r>,
     ) -> Result<Self, sqlx::error::BoxDynError> {
         let bytes = <[u8; 32] as sqlx::Decode<DB>>::decode(value)?;
 
@@ -68,8 +67,8 @@ where
 {
     fn encode_by_ref(
         &self,
-        buf: &mut <DB as HasArguments<'q>>::ArgumentBuffer,
-    ) -> sqlx::encode::IsNull {
+        buf: &mut DB::ArgumentBuffer<'q>,
+    ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
         let mut bytes = [0u8; 32];
         self.0.to_big_endian(&mut bytes);
 

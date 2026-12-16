@@ -1,5 +1,5 @@
-use ethers::core::k256::ecdsa::SigningKey;
-use ethers::signers::Wallet;
+use ethers_core::k256::ecdsa::SigningKey;
+use ethers_signers::Wallet;
 
 use super::universal_signer::UniversalSigner;
 use super::KeysSource;
@@ -53,7 +53,7 @@ pub fn signing_key_from_hex(s: &str) -> eyre::Result<SigningKey> {
 
 #[cfg(test)]
 mod tests {
-    use ethers::signers::Signer;
+    use ethers_signers::Signer;
 
     use super::*;
 

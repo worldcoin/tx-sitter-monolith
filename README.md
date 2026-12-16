@@ -39,7 +39,8 @@ The Tx Sitter can be configured in 2 ways:
 
     [server]
     host = "127.0.0.1:3000"
-    disable_auth = true
+    username = "admin"
+    password = "local-dev-password"
 
     [database]
     connection_string = "postgres://postgres:postgres@127.0.0.1:5432/database"
@@ -54,10 +55,15 @@ The Tx Sitter can be configured in 2 ways:
     TX_SITTER__SERVICE__ESCALATION_INTERVAL="1m"
     TX_SITTER__SERVICE__MAX_ESCALATIONS="100"
     TX_SITTER__SERVER__HOST="127.0.0.1:3000"
-    TX_SITTER__SERVER__DISABLE_AUTH="true"
+    TX_SITTER__SERVER__USERNAME="admin"
+    TX_SITTER__SERVER__PASSWORD="local-dev-password"
     TX_SITTER__DATABASE__CONNECTION_STRING="postgres://postgres:postgres@127.0.0.1:5432/database"
     TX_SITTER__KEYS__KIND="local"
     ```
+
+Set both server credentials to enable the admin API. When both are absent, the
+service still runs and admin requests receive HTTP 401. Docker Compose passes
+the two credential environment variables through from the local environment.
 
 ## Running tests
 
@@ -79,29 +85,6 @@ can be used instead.
 
 ## Client
 
-Client crate is located in `creates/tx-sitter-client`. It is generated using official OpenAPI generator with modified template files. Modified template files are located in `client-template/` directory.  Possible files to overwrite could be fined here <https://github.com/OpenAPITools/openapi-generator/tree/master/modules/openapi-generator/src/main/resources/rust>.
-
-### Runnin script
-
-Just run `./generate_api_client.sh`.
-
-### Manual generation
-
-To generate client OpenAPI spec schema is required. To get one just run api spec generator command:
-
-```shell
-cargo run --bin api_spec_generator > schema.yaml
-```
-
-Client generation is done by using default OpenAPI tools. You can install generator or use docker image as shown below:
-
-```shell
-docker run --rm -v "${PWD}:/local" --user "$(id -u):$(id -g)" -- openapitools/openapi-generator-cli generate \
-  -i /local/schema.yaml \
-  -g rust \
-  -o /local/crates/tx-sitter-client \
-  -t /local/client-template \
-  --skip-validate-spec \
-  --additional-properties=packageName=tx-sitter-client,supportMiddleware=true,useSingleRequestParameter=true,avoidBoxedModels=true \
-  --type-mappings=address=base_api_types::Address,decimal-u256=base_api_types::DecimalU256,h256=base_api_types::H256,bytes=base_api_types::HexBytes,hex-u256=base_api_types::HexU256
-```
+Run `./generate_api_client.sh` from the repository root to regenerate `crates/tx-sitter-client`.
+The script exports the OpenAPI schema, runs the pinned generator with the templates in
+`client-template/`, and applies Clippy fixes and formatting.

@@ -1,4 +1,4 @@
-FROM rust:1.88-slim-bookworm AS build-env
+FROM rust:1.100.1-slim-bookworm AS build-env
 
 WORKDIR /src
 
@@ -37,16 +37,15 @@ RUN echo "fn main() {}" > ./src/main.rs \
     && echo "fn main() {}" > ./crates/tx-sitter-client/src/main.rs
 
 # Prebuild dependencies
-RUN cargo fetch \
-    && cargo build --release --no-default-features
+RUN cargo fetch --locked \
+    && cargo build --locked --release --no-default-features
 
 # Copy all the source files
 # .dockerignore ignores the target dir
 COPY . .
 
 # Build the binary
-RUN cargo fetch \
-    && cargo build --release --no-default-features
+RUN cargo build --locked --release --no-default-features
 
 # Make sure it runs
 RUN /src/target/release/tx-sitter --version

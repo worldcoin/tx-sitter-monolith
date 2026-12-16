@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use ethers::types::{Address, H256, U256};
+use ethers_core::types::{Address, H256, U256};
 use sqlx::migrate::{MigrateDatabase, Migrator};
 use sqlx::types::{BigDecimal, Json};
 use sqlx::{Pool, Postgres, Row};
@@ -36,6 +36,12 @@ pub enum CreateResult {
 
 impl Database {
     pub async fn new(config: &DatabaseConfig) -> eyre::Result<Self> {
+        // SQLx's verify-ca verifier needs a default when both Rustls providers are enabled.
+        if rustls::crypto::CryptoProvider::get_default().is_none() {
+            // Another caller may install a default while the database is initializing.
+            let _ =
+                rustls::crypto::aws_lc_rs::default_provider().install_default();
+        }
         let connection_string = config.to_connection_string();
 
         if !Postgres::database_exists(&connection_string).await? {

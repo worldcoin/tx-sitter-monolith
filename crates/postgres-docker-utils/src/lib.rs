@@ -21,29 +21,26 @@ impl DockerContainerGuard {
 
 impl Drop for DockerContainerGuard {
     fn drop(&mut self) {
-        if let Err(err) =
-            run_cmd(&format!("docker stop {}", &self.container_id))
+        if let Err(err) = run_cmd(&format!("docker stop {}", self.container_id))
         {
             eprintln!("Failed to stop docker container: {err}");
         }
 
         // Redundant, but better safe than sorry
-        if let Err(err) = run_cmd(&format!("docker rm {}", &self.container_id))
-        {
+        if let Err(err) = run_cmd(&format!("docker rm {}", self.container_id)) {
             eprintln!("Failed to remove docker container: {err}");
         }
     }
 }
 
-/// Starts a postgres docker container that will accept all connections with a
-/// random port assigned by the os or docker. The container will be stopped and
-/// removed when the guard is dropped.
+/// Starts a postgres docker container on a random loopback port.
+/// The container will be stopped and removed when the guard is dropped.
 ///
 /// Note that we're using sync code here so we'll block the executor - but this
 /// is fine, because the spawned container will still run in the background.
 pub async fn setup() -> eyre::Result<DockerContainerGuard> {
     let container_id =
-        run_cmd_to_output("docker run --rm -d -e POSTGRES_HOST_AUTH_METHOD=trust -p 5432 postgres")
+        run_cmd_to_output("docker run --rm -d -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1::5432 postgres")
             .context("Starting the Postgres container")?;
 
     std::thread::sleep(Duration::from_secs_f32(1.0));
@@ -73,13 +70,13 @@ fn run_cmd_to_output(cmd_str: &str) -> eyre::Result<String> {
     command.stdout(Stdio::piped());
     command.stderr(Stdio::inherit());
 
-    if !command.status()?.success() {
-        eyre::bail!("Running {cmd_str} failed");
-    }
+    let output = command
+        .output()
+        .wrap_err_with(|| format!("Running {cmd_str}"))?;
 
-    let Ok(output) = command.output() else {
-        return Ok(String::new());
-    };
+    if !output.status.success() {
+        eyre::bail!("Running {cmd_str} failed with {}", output.status);
+    }
 
     let utf = String::from_utf8(output.stdout)?;
 
