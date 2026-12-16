@@ -17,7 +17,7 @@ impl KmsKeys {
         let aws_config =
             aws_config::load_defaults(BehaviorVersion::latest()).await;
 
-        tracing::info!(?aws_config, "Initializing KMS client");
+        tracing::info!("Initializing KMS client");
         let kms_client = aws_sdk_kms::Client::new(&aws_config);
 
         tracing::info!("Initialized KMS client");
@@ -43,7 +43,18 @@ impl KeysSource for KmsKeys {
                     .tag_value("tx-sitter")
                     .build()?,
             )
+            .tags(
+                Tag::builder()
+                    .tag_key("RelayerName")
+                    .tag_value(meta_name)
+                    .build()?,
+            )
             .description(format!("Key of relayer {meta_name}"))
+            .customize()
+            .config_override(
+                aws_sdk_kms::config::Builder::new()
+                    .retry_config(aws_config::retry::RetryConfig::disabled()),
+            )
             .send()
             .await
             .context("AWS Error")?;
@@ -61,19 +72,8 @@ impl KeysSource for KmsKeys {
         let address = signer.address();
 
         self.kms_client
-            .update_alias()
-            .target_key_id(key_id.clone())
-            .alias_name(format!("{meta_name}-{address:?}"));
-
-        self.kms_client
             .tag_resource()
             .key_id(key_id.clone())
-            .tags(
-                Tag::builder()
-                    .tag_key("RelayerName")
-                    .tag_value(meta_name)
-                    .build()?,
-            )
             .tags(
                 Tag::builder()
                     .tag_key("RelayerAddress")

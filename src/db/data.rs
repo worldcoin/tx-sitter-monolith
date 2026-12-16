@@ -42,6 +42,8 @@ pub struct TxForEscalation {
     pub chain_id: u64,
     pub initial_max_fee_per_gas: HexU256Wrapper,
     pub initial_max_priority_fee_per_gas: HexU256Wrapper,
+    pub current_max_fee_per_gas: HexU256Wrapper,
+    pub current_max_priority_fee_per_gas: HexU256Wrapper,
     #[sqlx(try_from = "i64")]
     pub escalation_count: usize,
 }

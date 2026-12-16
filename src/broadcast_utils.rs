@@ -3,7 +3,51 @@ use eyre::ContextCompat;
 
 use self::gas_estimation::FeesEstimate;
 use crate::app::App;
+use crate::chain::{contract_uint, GAS_ORACLE};
 use crate::db::data::RelayerInfo;
+use crate::db::wrappers::hex_u256::HexU256Wrapper;
+
+pub(crate) enum FeeCap {
+    Unrestricted,
+    Limit(U256),
+    Defer,
+}
+
+pub(crate) async fn aws_fee_cap(
+    app: &App,
+    relayer: &RelayerInfo,
+    base_fee: U256,
+) -> eyre::Result<FeeCap> {
+    if app.config.aws_compatibility.is_none() {
+        return Ok(FeeCap::Unrestricted);
+    }
+    let caps: (Option<HexU256Wrapper>, Option<HexU256Wrapper>) = sqlx::query_as(
+        "SELECT aws_max_l1_gas_price, aws_max_l2_gas_price FROM relayers WHERE id = $1",
+    ).bind(&relayer.id).fetch_one(&app.db.pool).await?;
+    let (Some(HexU256Wrapper(l1_cap)), Some(HexU256Wrapper(l2_cap))) = caps
+    else {
+        return Ok(FeeCap::Unrestricted);
+    };
+    let is_op_stack = matches!(relayer.chain_id, 10 | 480 | 11155420 | 4801);
+    let cap = if is_op_stack { l2_cap } else { l1_cap };
+    if base_fee >= cap {
+        return Ok(FeeCap::Defer);
+    }
+    if is_op_stack {
+        let provider = app
+            .http_provider(relayer.chain_id)
+            .await
+            .map_err(|_| eyre::eyre!("Loading the L1 fee oracle RPC failed"))?;
+        let (l1_fee, blob_fee) = tokio::try_join!(
+            contract_uint(&provider, GAS_ORACLE, "l1BaseFee()", &[]),
+            contract_uint(&provider, GAS_ORACLE, "blobBaseFee()", &[]),
+        )?;
+        if l1_fee > l1_cap || blob_fee > U256::from(400_000_000_000_u64) {
+            return Ok(FeeCap::Defer);
+        }
+    }
+    Ok(FeeCap::Limit(cap))
+}
 
 pub mod gas_estimation;
 

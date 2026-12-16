@@ -5,7 +5,7 @@ use std::time::Duration;
 use ethers_core::types::transaction::eip2718::TypedTransaction;
 use ethers_core::types::transaction::eip2930::AccessList;
 use ethers_core::types::{
-    Address, Eip1559TransactionRequest, NameOrAddress, H256,
+    Address, Eip1559TransactionRequest, NameOrAddress, H256, U256,
 };
 use ethers_providers::Middleware;
 use eyre::ContextCompat;
@@ -14,19 +14,18 @@ use futures::StreamExt;
 use itertools::Itertools;
 
 use crate::app::App;
+use crate::broadcast_utils::gas_estimation::FeesEstimate;
 use crate::broadcast_utils::{
-    calculate_gas_fees_from_estimates, should_send_relayer_transactions,
+    aws_fee_cap, calculate_gas_fees_from_estimates,
+    should_send_relayer_transactions, FeeCap,
 };
-use crate::db::data::RelayerInfo;
-use crate::db::UnsentTx;
+use crate::db::{SignedAttempt, UnsentTx};
 
-const NO_TXS_SLEEP_DURATION: Duration = Duration::from_secs(2);
+const BROADCAST_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 pub async fn broadcast_txs(app: Arc<App>) -> eyre::Result<()> {
     loop {
         let txs = app.db.get_unsent_txs().await?;
-        let num_txs = txs.len();
-
         let txs_by_relayer = sort_txs_by_relayer(txs);
 
         let mut futures = FuturesUnordered::new();
@@ -41,9 +40,7 @@ pub async fn broadcast_txs(app: Arc<App>) -> eyre::Result<()> {
             }
         }
 
-        if num_txs == 0 {
-            tokio::time::sleep(NO_TXS_SLEEP_DURATION).await;
-        }
+        tokio::time::sleep(BROADCAST_POLL_INTERVAL).await;
     }
 }
 
@@ -80,52 +77,64 @@ async fn broadcast_relayer_txs(
         "Broadcasting relayer transactions"
     );
 
+    let fees = app
+        .db
+        .get_latest_block_fees_by_chain_id(relayer.chain_id)
+        .await?
+        .context("Missing block fees")?
+        .fee_estimates;
+    let cap = match aws_fee_cap(app, &relayer, fees.base_fee_per_gas).await? {
+        FeeCap::Unrestricted => None,
+        FeeCap::Limit(cap) => Some(cap),
+        FeeCap::Defer => {
+            metrics::counter!("tx_sitter.broadcast.fee_deferred", "chain_id" => relayer.chain_id.to_string()).increment(1);
+            return Ok(());
+        }
+    };
     for tx in txs {
-        broadcast_relayer_tx(app, &relayer, tx).await?;
+        tokio::time::timeout(
+            Duration::from_secs(25),
+            broadcast_relayer_tx(app, tx, &fees, cap),
+        )
+        .await
+        .map_err(|_| eyre::eyre!("Preparing signed transaction timed out"))??;
     }
 
     Ok(())
 }
 
 #[tracing::instrument(
-    skip(app, relayer, tx),
+    skip(app, tx, estimates),
     fields(
         relayer_id = tx.relayer_id,
-        relayer_address = %relayer.address,
         tx_id = tx.id
     )
 )]
 async fn broadcast_relayer_tx(
     app: &App,
-    relayer: &RelayerInfo,
     tx: UnsentTx,
+    estimates: &FeesEstimate,
+    cap: Option<U256>,
 ) -> eyre::Result<()> {
-    tracing::info!(
-        relayer_id = relayer.id,
-        relayer_address = %relayer.address,
-        tx_id = tx.id,
-        nonce = tx.nonce,
-        "Sending transaction"
-    );
-
     let middleware = app
         .signer_middleware(tx.chain_id, tx.key_id.clone())
         .await?;
 
-    let fees = app
-        .db
-        .get_latest_block_fees_by_chain_id(tx.chain_id)
-        .await?
-        .context("Missing block fees")?;
-
-    let max_base_fee_per_gas = fees.fee_estimates.base_fee_per_gas;
-
-    let (max_fee_per_gas, max_priority_fee_per_gas) =
+    let (mut max_fee_per_gas, mut max_priority_fee_per_gas) =
         calculate_gas_fees_from_estimates(
-            &fees.fee_estimates,
+            estimates,
             tx.priority.to_percentile_index(),
-            max_base_fee_per_gas,
+            estimates.base_fee_per_gas,
         );
+    if let Some(cap) = cap {
+        max_priority_fee_per_gas =
+            max_priority_fee_per_gas.max(100_000.into()).min(cap);
+        max_fee_per_gas = estimates
+            .base_fee_per_gas
+            .saturating_mul(2.into())
+            .saturating_add(max_priority_fee_per_gas)
+            .min(cap);
+    }
 
     let mut typed_transaction =
         TypedTransaction::Eip1559(Eip1559TransactionRequest {
@@ -153,53 +162,18 @@ async fn broadcast_relayer_tx(
         .await?;
     let tx_hash = H256::from(ethers_core::utils::keccak256(&raw_signed_tx));
 
-    tracing::debug!(
-        relayer_id = relayer.id,
-        relayer_address = %relayer.address,
-        tx_id = tx.id,
-        "Saving transaction"
-    );
     app.db
-        .insert_tx_broadcast(
-            &tx.id,
-            tx_hash,
-            max_fee_per_gas,
-            max_priority_fee_per_gas,
+        .stage_broadcast(
+            SignedAttempt {
+                tx_id: &tx.id,
+                hash: tx_hash,
+                raw: &raw_signed_tx,
+                fee: max_fee_per_gas,
+                tip: max_priority_fee_per_gas,
+            },
+            None,
         )
         .await?;
-
-    tracing::debug!(
-        relayer_id = relayer.id,
-        relayer_address = %relayer.address,
-        tx_id = tx.id,
-        "Sending transaction"
-    );
-
-    let pending_tx = middleware.send_raw_transaction(raw_signed_tx).await;
-
-    let pending_tx = match pending_tx {
-        Ok(pending_tx) => pending_tx,
-        Err(err) => {
-            tracing::error!(
-                relayer_id = relayer.id,
-                relayer_address = %relayer.address,
-                tx_id = tx.id,
-                error = ?err,
-                "Failed to send transaction"
-            );
-            return Ok(());
-        }
-    };
-
-    tracing::info!(
-        relayer_id = relayer.id,
-        relayer_address = %relayer.address,
-        tx_id = tx.id,
-        tx_nonce = tx.nonce,
-        tx_hash = ?tx_hash,
-        ?pending_tx,
-        "Transaction broadcast"
-    );
 
     Ok(())
 }

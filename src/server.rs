@@ -32,6 +32,7 @@ use crate::types::{
 
 mod security;
 mod trace_middleware;
+mod v2;
 
 #[derive(Tags)]
 enum OpenAPITags {
@@ -514,7 +515,7 @@ impl RelayerApi {
 
 const MAX_RPC_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
-async fn forward_rpc(
+pub(crate) async fn forward_rpc(
     client: &reqwest::Client,
     url: &str,
     chain_id: u64,
@@ -632,6 +633,7 @@ pub async fn spawn_server(app: Arc<App>) -> eyre::Result<ServerHandle> {
         create_api_service(app.config.server.server_address.as_ref());
 
     let router = Route::new()
+        .nest("/2", v2::routes())
         .nest("/rapidoc", api_service.rapidoc())
         .nest("/swagger", api_service.swagger_ui())
         .nest("/redoc", api_service.redoc())

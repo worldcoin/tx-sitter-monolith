@@ -10,11 +10,10 @@ use tx_sitter::config::{
 use tx_sitter::service::Service;
 use tx_sitter_client::apis::configuration::Configuration;
 
-use super::prelude::{
-    DEFAULT_ANVIL_CHAIN_ID, DEFAULT_ANVIL_PRIVATE_KEY, DEFAULT_RELAYER_ID,
-};
+use super::prelude::{DEFAULT_ANVIL_PRIVATE_KEY, DEFAULT_RELAYER_ID};
 
 pub struct ServiceBuilder {
+    aws_compatibility: Option<tx_sitter::config::AwsCompatibilityConfig>,
     escalation_interval: Duration,
     soft_reorg_interval: Duration,
     hard_reorg_interval: Duration,
@@ -24,6 +23,7 @@ pub struct ServiceBuilder {
 impl Default for ServiceBuilder {
     fn default() -> Self {
         Self {
+            aws_compatibility: None,
             escalation_interval: Duration::from_secs(5),
             soft_reorg_interval: Duration::from_secs(10),
             hard_reorg_interval: Duration::from_secs(15),
@@ -33,6 +33,14 @@ impl Default for ServiceBuilder {
 }
 
 impl ServiceBuilder {
+    pub fn aws_compatibility(
+        mut self,
+        config: tx_sitter::config::AwsCompatibilityConfig,
+    ) -> Self {
+        self.aws_compatibility = Some(config);
+        self
+    }
+
     pub fn escalation_interval(mut self, interval: Duration) -> Self {
         self.escalation_interval = interval;
         self
@@ -59,6 +67,7 @@ impl ServiceBuilder {
         db_url: &str,
     ) -> eyre::Result<(Service, Configuration)> {
         let anvil_private_key = hex::encode(DEFAULT_ANVIL_PRIVATE_KEY);
+        let chain_id = anvil.chain_id();
 
         let config = Config {
             service: TxSitterConfig {
@@ -70,7 +79,7 @@ impl ServiceBuilder {
                 telemetry: None,
                 predefined: Some(Predefined {
                     network: PredefinedNetwork {
-                        chain_id: DEFAULT_ANVIL_CHAIN_ID,
+                        chain_id,
                         name: "Anvil".to_string(),
                         http_rpc: anvil.endpoint(),
                         ws_rpc: anvil.ws_endpoint(),
@@ -79,7 +88,7 @@ impl ServiceBuilder {
                         name: "Anvil".to_string(),
                         id: DEFAULT_RELAYER_ID.to_string(),
                         key_id: anvil_private_key,
-                        chain_id: DEFAULT_ANVIL_CHAIN_ID,
+                        chain_id,
                         // TODO: Use this key in tests
                         api_key: ApiKey::random(DEFAULT_RELAYER_ID),
                     },
@@ -96,6 +105,7 @@ impl ServiceBuilder {
             },
             database: DatabaseConfig::connection_string(db_url),
             keys: KeysConfig::Local(LocalKeysConfig::default()),
+            aws_compatibility: self.aws_compatibility,
         };
 
         let service = Service::new(config).await?;
@@ -103,10 +113,7 @@ impl ServiceBuilder {
         // Awaits for estimates to be ready
         let mut are_estimates_ready = false;
         for _ in 0..30 {
-            if service
-                .are_estimates_ready_for_chain(DEFAULT_ANVIL_CHAIN_ID)
-                .await
-            {
+            if service.are_estimates_ready_for_chain(chain_id).await {
                 are_estimates_ready = true;
                 break;
             }

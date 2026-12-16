@@ -19,13 +19,31 @@ pub struct Service {
 impl Service {
     pub async fn new(config: Config) -> eyre::Result<Self> {
         let app = Arc::new(App::new(config).await?);
+        if let Some(config) = &app.config.aws_compatibility {
+            crate::relayers::adopt(&app, config).await?;
+        }
 
         tracing::info!("Getting network chain ids");
         let chain_ids = app.db.get_network_chain_ids().await?;
 
         tracing::info!("Spawning tasks");
         let task_runner = TaskRunner::new(app.clone());
+        if let Some(config) = &app.config.aws_compatibility {
+            let outbox = config.outbox.clone();
+            if outbox.transactions.is_some()
+                || outbox.relayer_stream_arn.is_some()
+            {
+                task_runner.add_task(
+                    "Publish AWS compatibility events",
+                    move |app: Arc<App>| {
+                        crate::events::run(app.db.pool.clone(), outbox.clone())
+                    },
+                );
+            }
+        }
         task_runner.add_task("Broadcast transactions", tasks::broadcast_txs);
+        task_runner
+            .add_task("Dispatch signed transactions", tasks::dispatch::run);
         task_runner.add_task("Escalate transactions", tasks::escalate_txs_task);
         task_runner.add_task("Prune blocks", tasks::prune_blocks);
         task_runner.add_task("Prune transactions", tasks::prune_txs);
@@ -44,11 +62,15 @@ impl Service {
             Self::spawn_chain_tasks(&task_runner, chain_id)?;
         }
 
+        initialize_predefined_values(&app).await?;
+        if let Some(config) = &app.config.aws_compatibility {
+            crate::jobs::start(&task_runner, &config.jobs);
+            crate::relayers::recovery::start(&task_runner);
+        }
+
         let server = crate::server::spawn_server(app.clone()).await?;
         let local_addr = server.local_addr();
         let server_handle = server.server_handle;
-
-        initialize_predefined_values(&app).await?;
 
         Ok(Self {
             app,
