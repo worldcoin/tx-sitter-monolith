@@ -65,6 +65,9 @@ Set both server credentials to enable the admin API. When both are absent, the
 service still runs and admin requests receive HTTP 401. Docker Compose passes
 the two credential environment variables through from the local environment.
 
+See [AWS compatibility](docs/aws-compatibility.md) for v2 credentials,
+relayer adoption, event publishing, and scheduled workers.
+
 ## Running tests
 
 While you obviously can run tests with

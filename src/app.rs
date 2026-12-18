@@ -28,6 +28,9 @@ pub struct App {
 impl App {
     pub async fn new(config: Config) -> eyre::Result<Self> {
         config.server.validate_admin_credentials()?;
+        if let Some(compatibility) = &config.aws_compatibility {
+            compatibility.validate()?;
+        }
         if config.server.credentials().is_none() {
             tracing::info!("Admin API disabled because credentials are absent");
         }

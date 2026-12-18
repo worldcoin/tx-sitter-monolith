@@ -16,6 +16,9 @@ use crate::db::wrappers::h256::H256Wrapper;
 use crate::db::wrappers::hex_u256::HexU256Wrapper;
 use crate::types::{RelayerUpdateRequest, TransactionPriority, TxStatus};
 
+mod compatibility;
+mod dispatch;
+pub(crate) use dispatch::SignedAttempt;
 pub mod data;
 pub mod wrappers;
 
@@ -59,7 +62,7 @@ impl Database {
         Ok(Self { pool })
     }
 
-    #[instrument(skip(self), level = "debug")]
+    #[instrument(skip(self, key_id), level = "debug")]
     pub async fn create_relayer(
         &self,
         id: &str,
@@ -170,6 +173,26 @@ impl Database {
             .bind(*enabled)
             .execute(tx.as_mut())
             .await?;
+            if !enabled {
+                // Match the indexer's sent-row then AWS-record lock order.
+                sqlx::query(
+                    r#"
+                    SELECT s.tx_id FROM sent_transactions s
+                    JOIN transactions t ON t.id = s.tx_id
+                    JOIN aws_submissions a ON a.tx_id = t.id
+                    WHERE t.relayer_id = $1 AND s.status = 'pending' AND a.dropped_at IS NULL
+                    ORDER BY t.nonce FOR UPDATE OF s
+                    "#,
+                ).bind(id).fetch_all(tx.as_mut()).await?;
+                sqlx::query(
+                    r#"
+                    UPDATE aws_submissions a SET dropped_at = now(), updated_at = now()
+                    FROM transactions t LEFT JOIN sent_transactions s ON s.tx_id = t.id
+                    WHERE a.tx_id = t.id AND t.relayer_id = $1 AND a.dropped_at IS NULL
+                      AND (s.status IS NULL OR s.status = 'pending')
+                    "#,
+                ).bind(id).execute(tx.as_mut()).await?;
+            }
         }
 
         tx.commit().await?;
@@ -375,6 +398,7 @@ impl Database {
             LEFT JOIN  sent_transactions s ON (t.id = s.tx_id)
             INNER JOIN relayers r ON (t.relayer_id = r.id)
             WHERE      s.tx_id IS NULL
+            AND        NOT EXISTS (SELECT 1 FROM aws_submissions a WHERE a.tx_id = t.id AND a.dropped_at IS NOT NULL)
             AND        (t.nonce - r.current_nonce < r.max_inflight_txs)
             ORDER BY   r.id, t.nonce ASC
             "#,
@@ -707,7 +731,7 @@ impl Database {
                        ORDER BY created_at DESC
                        LIMIT  1
                    ),
-                   mined_at = NULL
+                   mined_at = NULL, reorg = TRUE
             FROM   transactions t, UNNEST($2::TEXT[]) AS reorged(tx_id)
             WHERE  t.id = reorged.tx_id
             AND    t.id = s.tx_id
@@ -718,6 +742,17 @@ impl Database {
         .execute(tx.as_mut())
         .await?;
 
+        sqlx::query(
+            r#"
+            UPDATE tx_hashes h SET broadcast_at = NULL, next_broadcast_at = now()
+            FROM sent_transactions s
+            WHERE s.tx_id = ANY($1::text[]) AND h.tx_hash = s.valid_tx_hash
+              AND h.raw_signed_tx IS NOT NULL
+            "#,
+        )
+        .bind(&tx_ids)
+        .execute(tx.as_mut())
+        .await?;
         tx.commit().await?;
 
         Ok(tx_ids)
@@ -823,15 +858,21 @@ impl Database {
             r#"
             SELECT r.id as relayer_id, t.id, t.tx_to, t.data, t.value, t.gas_limit, t.nonce,
                    t.blobs, r.key_id, r.chain_id,
-                   s.initial_max_fee_per_gas, s.initial_max_priority_fee_per_gas, s.escalation_count
+                   s.initial_max_fee_per_gas, s.initial_max_priority_fee_per_gas, s.escalation_count,
+                   h.max_fee_per_gas AS current_max_fee_per_gas,
+                   h.max_priority_fee_per_gas AS current_max_priority_fee_per_gas
             FROM   transactions t
             JOIN   sent_transactions s ON t.id = s.tx_id
             JOIN   tx_hashes h ON t.id = h.tx_id
             JOIN   relayers r ON t.relayer_id = r.id
-            WHERE  now() - h.created_at > $1
+            WHERE  (now() - h.created_at > $1 OR s.aws_escalation_requested)
             AND    s.status = $2
             AND    NOT h.escalated
-            AND    s.escalation_count < $3
+            AND    s.valid_tx_hash = h.tx_hash
+            AND    (h.raw_signed_tx IS NULL OR h.broadcast_at IS NOT NULL
+                    OR (s.aws_escalation_requested AND h.broadcast_attempts > 0))
+            AND    NOT EXISTS (SELECT 1 FROM aws_submissions a WHERE a.tx_id = t.id AND a.dropped_at IS NOT NULL)
+            AND    (s.escalation_count < $3 OR s.aws_escalation_requested)
             "#,
         )
         .bind(escalation_interval)
@@ -1054,6 +1095,10 @@ impl Database {
             WHERE t.id = s.tx_id
             AND   s.mined_at < $1
             AND   s.status = $2
+            AND   NOT EXISTS (
+                SELECT 1 FROM aws_submissions a
+                WHERE a.tx_id = t.id AND a.updated_at >= now() - interval '30 days'
+            )
             "#,
         )
         .bind(timestamp)
@@ -1315,6 +1360,25 @@ impl Database {
 
     #[instrument(skip(self), level = "debug")]
     pub async fn purge_unsent_txs(&self, relayer_id: &str) -> eyre::Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT id FROM relayers WHERE id = $1 FOR UPDATE")
+            .bind(relayer_id)
+            .execute(tx.as_mut())
+            .await?;
+        let has_aws_transactions: bool = sqlx::query_scalar(
+            r#"
+            SELECT EXISTS (
+                SELECT 1 FROM aws_submissions a JOIN transactions t ON a.tx_id = t.id
+                JOIN relayers r ON t.relayer_id = r.id
+                WHERE r.id = $1 AND t.nonce >= r.current_nonce
+            )
+            "#,
+        )
+        .bind(relayer_id)
+        .fetch_one(tx.as_mut())
+        .await?;
+        eyre::ensure!(!has_aws_transactions, "Relayer has AWS-compatible transactions that require reconciliation");
+
         sqlx::query(
             r#"
             UPDATE relayers
@@ -1323,22 +1387,24 @@ impl Database {
             "#,
         )
         .bind(relayer_id)
-        .execute(&self.pool)
+        .execute(tx.as_mut())
         .await?;
 
         sqlx::query(
             r#"
             DELETE FROM transactions
             WHERE relayer_id = $1
+            AND NOT EXISTS (SELECT 1 FROM aws_submissions a WHERE a.tx_id = transactions.id)
             AND id NOT IN (
                 SELECT tx_id FROM sent_transactions
             )
             "#,
         )
         .bind(relayer_id)
-        .execute(&self.pool)
+        .execute(tx.as_mut())
         .await?;
 
+        tx.commit().await?;
         Ok(())
     }
 }
@@ -1534,6 +1600,124 @@ mod tests {
             }]
         );
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn aws_submission_retries_same_bytes_and_can_mine_after_drop(
+    ) -> eyre::Result<()> {
+        use crate::transactions::{
+            Network, Status, Submission, Target, TransactionType,
+        };
+
+        let (db, _container) = setup_db().await?;
+        let chain = 480;
+        db.upsert_network(chain, "World Chain", "http_rpc", "ws_rpc")
+            .await?;
+        let relayer = uuid();
+        let address = Address::from_low_u64_be(1);
+        db.create_relayer(&relayer, "test", chain, "test-key", address)
+            .await?;
+        let id = "late-mined";
+        db.submit_aws(
+            "fixture",
+            id,
+            &Submission {
+                target: Target::Relayer(relayer.clone()),
+                to: address,
+                data: Vec::new(),
+                value: U256::zero(),
+                gas_limit: 50_000.into(),
+                priority: None,
+                transaction_type: TransactionType::Swap,
+                metadata: String::new(),
+            },
+            &Default::default(),
+        )
+        .await?;
+        let hash = H256::from_low_u64_be(1);
+        let raw = [1, 2, 3];
+        db.stage_broadcast(
+            SignedAttempt {
+                tx_id: id,
+                hash,
+                raw: &raw,
+                fee: 100.into(),
+                tip: 10.into(),
+            },
+            None,
+        )
+        .await?;
+        let first = db
+            .claim_broadcast()
+            .await?
+            .context("Missing first dispatch")?;
+        assert_eq!(first.raw, raw);
+        assert!(db.claim_broadcast().await?.is_none());
+        sqlx::query(
+            "UPDATE tx_hashes SET next_broadcast_at = now() WHERE tx_id = $1",
+        )
+        .bind(id)
+        .execute(&db.pool)
+        .await?;
+        let retry = db.claim_broadcast().await?.context("Missing retry")?;
+        assert_eq!(retry.raw, first.raw);
+        assert_eq!(retry.hash.0, first.hash.0);
+        db.record_broadcast(&retry).await?;
+
+        db.update_relayer(
+            &relayer,
+            &RelayerUpdateRequest {
+                enabled: Some(false),
+                relayer_name: None,
+                max_inflight_txs: None,
+                max_queued_txs: None,
+                gas_price_limits: None,
+            },
+        )
+        .await?;
+        let dropped = db
+            .read_aws_transactions(
+                Some(id),
+                None,
+                Some(Status::Dropped),
+                "fixture",
+                &[],
+            )
+            .await?;
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(
+            dropped[0].status_network,
+            format!("dropped:{}", Network::Worldchain.as_str())
+        );
+        assert!(db.claim_broadcast().await?.is_none());
+
+        db.save_block(1, chain, Utc::now(), &[hash]).await?;
+        assert_eq!(db.mine_txs(chain).await?, vec![(id.into(), hash)]);
+        let record = db
+            .read_aws_transactions(
+                Some(id),
+                None,
+                Some(Status::Mined),
+                "fixture",
+                &[],
+            )
+            .await?;
+        assert_eq!(record[0].status_network, "mined:worldchain");
+        assert_eq!(record[0].tx_hash, hash);
+        assert_eq!(record[0].block_mined_at, 1);
+        let states: Vec<String> = sqlx::query_scalar(
+            "SELECT payload ->> 'status' FROM aws_outbox WHERE stream = 'transactions' AND entity_id = $1 ORDER BY id",
+        ).bind(id).fetch_all(&db.pool).await?;
+        assert_eq!(
+            states,
+            [
+                "queued:worldchain",
+                "pending:worldchain",
+                "dropped:worldchain",
+                "mined:worldchain"
+            ]
+        );
         Ok(())
     }
 

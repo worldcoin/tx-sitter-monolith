@@ -8,6 +8,12 @@ use serde::{Deserialize, Serialize};
 use crate::api_key::ApiKey;
 use crate::types::secret_string::SecretString;
 
+mod compatibility;
+pub use compatibility::{
+    AwsCompatibilityConfig, CallerConfig, EventBridgeConfig, OperatorConfig,
+    OutboxConfig,
+};
+
 pub fn load_config<'a>(
     config_files: impl Iterator<Item = &'a Path>,
 ) -> eyre::Result<Config> {
@@ -43,6 +49,8 @@ pub struct Config {
     pub server: ServerConfig,
     pub database: DatabaseConfig,
     pub keys: KeysConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aws_compatibility: Option<AwsCompatibilityConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -337,6 +345,7 @@ mod tests {
                     .to_string(),
             ),
             keys: KeysConfig::Local(LocalKeysConfig::default()),
+            aws_compatibility: None,
         };
 
         let toml = toml::to_string_pretty(&config).unwrap();
@@ -370,6 +379,7 @@ mod tests {
                 database: "db".to_string(),
             }),
             keys: KeysConfig::Local(LocalKeysConfig::default()),
+            aws_compatibility: None,
         };
 
         let toml = toml::to_string_pretty(&config).unwrap();
