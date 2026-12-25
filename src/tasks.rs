@@ -1,6 +1,7 @@
 pub mod broadcast;
 pub mod escalate;
 pub mod finalize;
+pub(crate) mod fund_relayer;
 pub mod handle_reorgs;
 pub mod index;
 pub mod metrics;

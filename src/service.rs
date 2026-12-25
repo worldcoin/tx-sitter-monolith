@@ -18,6 +18,9 @@ pub struct Service {
 
 impl Service {
     pub async fn new(config: Config) -> eyre::Result<Self> {
+        if let Some(funding) = &config.service.relayer_funding {
+            funding.validate()?;
+        }
         let app = Arc::new(App::new(config).await?);
 
         tracing::info!("Getting network chain ids");
@@ -49,6 +52,13 @@ impl Service {
         let server_handle = server.server_handle;
 
         initialize_predefined_values(&app).await?;
+
+        if let Some(funding) = &app.config.service.relayer_funding {
+            let funding = funding.clone();
+            task_runner.add_task("Fund relayer", move |app| {
+                tasks::fund_relayer::run(app, funding.clone())
+            });
+        }
 
         Ok(Self {
             app,

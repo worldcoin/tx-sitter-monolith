@@ -314,6 +314,48 @@ impl Database {
         blobs: Option<Vec<Vec<u8>>>,
         relayer_id: &str,
     ) -> eyre::Result<CreateResult> {
+        self.create_transaction_inner(
+            tx_id, to, data, value, gas_limit, priority, blobs, relayer_id,
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn create_funding_transaction(
+        &self,
+        tx_id: &str,
+        to: Address,
+        value: U256,
+        gas_limit: U256,
+        source_id: &str,
+        expected_nonce: u64,
+    ) -> eyre::Result<CreateResult> {
+        self.create_transaction_inner(
+            tx_id,
+            to,
+            &[],
+            value,
+            gas_limit,
+            TransactionPriority::Fastest,
+            None,
+            source_id,
+            Some(i64::try_from(expected_nonce)?),
+        )
+        .await
+    }
+
+    async fn create_transaction_inner(
+        &self,
+        tx_id: &str,
+        to: Address,
+        data: &[u8],
+        value: U256,
+        gas_limit: U256,
+        priority: TransactionPriority,
+        blobs: Option<Vec<Vec<u8>>>,
+        relayer_id: &str,
+        expected_nonce: Option<i64>,
+    ) -> eyre::Result<CreateResult> {
         let mut tx = self.pool.begin().await?;
 
         let mut value_bytes = [0u8; 32];
@@ -322,18 +364,26 @@ impl Database {
         let mut gas_limit_bytes = [0u8; 32];
         gas_limit.to_big_endian(&mut gas_limit_bytes);
 
-        let (nonce,): (i64,) = sqlx::query_as(
+        let nonce: Option<i64> = sqlx::query_scalar(
             r#"
             UPDATE relayers
             SET nonce = nonce + 1,
                 updated_at = now()
-            WHERE id = $1
+            WHERE id = $1 AND ($2::bigint IS NULL OR (enabled AND nonce = $2))
             RETURNING nonce - 1
             "#,
         )
         .bind(relayer_id)
-        .fetch_one(tx.as_mut())
+        .bind(expected_nonce)
+        .fetch_optional(tx.as_mut())
         .await?;
+        let nonce = match nonce {
+            Some(nonce) => nonce,
+            None if expected_nonce.is_some() => {
+                return Ok(CreateResult::CONFLICT)
+            }
+            None => return Err(sqlx::Error::RowNotFound.into()),
+        };
 
         let res = sqlx::query(
             r#"

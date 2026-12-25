@@ -65,6 +65,30 @@ Set both server credentials to enable the admin API. When both are absent, the
 service still runs and admin requests receive HTTP 401. Docker Compose passes
 the two credential environment variables through from the local environment.
 
+### Ethereum relayer funding
+
+Register a dedicated funding relayer and the recipient relayer on the same
+Ethereum network in Tx Sitter. Deposit ETH on that network into the funding
+relayer's address and use Tx Sitter as the only sender from it. The optional
+configuration below enables one funding rule per deployment.
+
+```toml
+[service.relayer_funding]
+chain_id = 11155111 # Ethereum Sepolia. Use 1 for Ethereum mainnet.
+source_relayer_id = "<registered funding relayer ID>"
+recipient_relayer_id = "<registered recipient relayer ID>"
+minimum_balance_wei = "1000000000000000000"
+target_balance_wei = "5000000000000000000"
+```
+
+At startup and every five minutes, the service checks the recipient's balance.
+Below the minimum, it queues the amount needed to reach the target, provided the
+source can cover the transfer and a gas reserve. It waits for the source's
+outstanding transactions to be mined before queuing another top-up. Funding
+uses the regular transaction queue and only supports recipient accounts without
+code. The `relayer_funding.queued` and `relayer_funding.failed` counters track
+admission and check failures. Remove the configuration to stop new top-ups.
+
 ## Running tests
 
 While you obviously can run tests with
