@@ -1,7 +1,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ethers_core::types::{BlockId, BlockNumber, U256};
+use ethers_core::types::{
+    BlockId, BlockNumber, Eip1559TransactionRequest, U256,
+};
 use ethers_providers::Middleware;
 use eyre::{Context, ContextCompat};
 use tokio::time::{self, MissedTickBehavior};
@@ -15,7 +17,6 @@ use crate::types::TransactionPriority;
 
 const INTERVAL: Duration = Duration::from_secs(5 * 60);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
-const TRANSFER_GAS: u64 = 21_000;
 
 pub(crate) async fn run(
     app: Arc<App>,
@@ -133,6 +134,12 @@ async fn check(app: &App, config: &RelayerFundingConfig) -> eyre::Result<()> {
         .get_balance(source.address.0, block)
         .await
         .wrap_err("Reading funding source balance")?;
+    let value = config.target_balance_wei.0 - recipient_balance;
+    eyre::ensure!(
+        source_balance >= value,
+        "Funding source cannot cover the top-up"
+    );
+
     let fees = app
         .db
         .get_latest_block_fees_by_chain_id(config.chain_id)
@@ -151,12 +158,17 @@ async fn check(app: &App, config: &RelayerFundingConfig) -> eyre::Result<()> {
         .base_fee_per_gas
         .saturating_mul(2.into())
         .saturating_add(*priority_fee);
-    let value = config.target_balance_wei.0 - recipient_balance;
-    let gas_limit = U256::from(TRANSFER_GAS);
+    let transfer = Eip1559TransactionRequest::new()
+        .from(source.address.0)
+        .to(recipient.address.0)
+        .value(value)
+        .into();
+    let gas_limit = provider
+        .estimate_gas(&transfer, block)
+        .await
+        .wrap_err("Estimating gas for the Ethereum relayer top-up")?;
     eyre::ensure!(
-        source_balance
-            .saturating_sub(gas_limit.saturating_mul(gas_price_reserve))
-            >= value,
+        source_balance - value >= gas_limit.saturating_mul(gas_price_reserve),
         "Funding source cannot cover the top-up and gas reserve"
     );
     if !should_send_relayer_transactions(app, &source)
@@ -200,7 +212,10 @@ mod tests {
     ) -> eyre::Result<()> {
         let source_id = Uuid::new_v4().to_string();
         let recipient_id = Uuid::new_v4().to_string();
-        let anvil = Anvil::new().chain_id(11_155_111u64).spawn();
+        let anvil = Anvil::new()
+            .chain_id(11_155_111u64)
+            .args(["--hardfork", "amsterdam"])
+            .spawn();
         let postgres = postgres_docker_utils::setup().await?;
         let config: Config = toml::from_str(&format!(
             r#"
@@ -249,15 +264,17 @@ mod tests {
         app.db
             .save_block(0, funding.chain_id, chrono::Utc::now(), &[])
             .await?;
+        let base_fee_per_gas = 1_000_000_000u64;
+        let priority_fee_per_gas = 1u64;
         app.db
             .save_block_fees(
                 0,
                 funding.chain_id,
                 &FeesEstimate {
-                    base_fee_per_gas: 1_000_000_000u64.into(),
-                    percentile_fees: vec![1.into(); 5],
+                    base_fee_per_gas: base_fee_per_gas.into(),
+                    percentile_fees: vec![priority_fee_per_gas.into(); 5],
                 },
-                1_000_000_001u64.into(),
+                (base_fee_per_gas + priority_fee_per_gas).into(),
             )
             .await?;
 
@@ -266,8 +283,13 @@ mod tests {
         provider
             .request::<_, ()>("anvil_setBalance", (recipient, U256::zero()))
             .await?;
+        let legacy_gas_reserve =
+            U256::from(21_000 * (2 * base_fee_per_gas + priority_fee_per_gas));
         provider
-            .request::<_, ()>("anvil_setBalance", (source, target))
+            .request::<_, ()>(
+                "anvil_setBalance",
+                (source, target + legacy_gas_reserve),
+            )
             .await?;
         let error = check(&app, &funding).await.unwrap_err();
         assert!(error.to_string().contains("gas reserve"));
@@ -281,6 +303,7 @@ mod tests {
         assert_eq!(txs.len(), 1);
         assert_eq!(txs[0].tx_to.0, recipient);
         assert_eq!(txs[0].value.0, target);
+        assert!(txs[0].gas_limit.0 > 21_000.into());
 
         let _service = Service::new(config).await?;
         time::timeout(Duration::from_secs(20), async {
