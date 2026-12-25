@@ -68,6 +68,7 @@ impl ServiceBuilder {
                 hard_reorg_interval: self.hard_reorg_interval,
                 block_stream_timeout: Duration::from_secs(60),
                 telemetry: None,
+                relayer_funding: None,
                 predefined: Some(Predefined {
                     network: PredefinedNetwork {
                         chain_id: DEFAULT_ANVIL_CHAIN_ID,

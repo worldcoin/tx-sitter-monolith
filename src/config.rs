@@ -4,8 +4,10 @@ use std::time::Duration;
 
 use config::FileFormat;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::api_key::ApiKey;
+use crate::db::wrappers::decimal_u256::DecimalU256Wrapper;
 use crate::types::secret_string::SecretString;
 
 pub fn load_config<'a>(
@@ -79,6 +81,38 @@ pub struct TxSitterConfig {
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub telemetry: Option<TelemetryConfig>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relayer_funding: Option<RelayerFundingConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RelayerFundingConfig {
+    pub chain_id: u64,
+    pub source_relayer_id: Uuid,
+    pub recipient_relayer_id: Uuid,
+    pub minimum_balance_wei: DecimalU256Wrapper,
+    pub target_balance_wei: DecimalU256Wrapper,
+}
+
+impl RelayerFundingConfig {
+    pub(crate) fn validate(&self) -> eyre::Result<()> {
+        eyre::ensure!(
+            matches!(self.chain_id, 1 | 11_155_111),
+            "Relayer funding requires Ethereum mainnet or Ethereum Sepolia"
+        );
+        eyre::ensure!(
+            self.source_relayer_id != self.recipient_relayer_id,
+            "Relayer funding requires distinct source and recipient relayer IDs"
+        );
+        eyre::ensure!(
+            !self.minimum_balance_wei.0.is_zero()
+                && self.target_balance_wei.0 > self.minimum_balance_wei.0,
+            "Relayer funding requires a positive minimum and a higher target balance"
+        );
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -325,6 +359,7 @@ mod tests {
                 block_stream_timeout: default::block_stream_timeout(),
                 predefined: None,
                 telemetry: None,
+                relayer_funding: None,
             },
             server: ServerConfig {
                 host: SocketAddr::from(([127, 0, 0, 1], 3000)),
@@ -355,6 +390,7 @@ mod tests {
                 block_stream_timeout: default::block_stream_timeout(),
                 predefined: None,
                 telemetry: None,
+                relayer_funding: None,
             },
             server: ServerConfig {
                 host: SocketAddr::from(([127, 0, 0, 1], 3000)),
